@@ -1,12 +1,24 @@
-// Bridge to the native Android module "Ps5Translator" (modules/ps5-translator, Kotlin).
-// Implemented now: TV WebSocket server (ws://TABLET_IP:8787) in a foreground service.
-// Not implemented yet (later phases): PS5 Remote Play (chiaki-ng), MediaCodec, ML Kit OCR / offline translation.
-// In Expo Go / web preview the module does not exist; the UI then says so instead of faking success.
 import { requireOptionalNativeModule } from "expo";
+import type { ConsolePairing, DiscoveredConsole } from "@/src/native/consoleRecords";
+
+export type RemotePlayStatus = {
+  active: boolean;
+  host: string | null;
+  pairingReference: string | null;
+  consoleIdentity: string | null;
+  console: string;
+  session: string;
+  video: string;
+  ocr: string;
+  translation: string;
+  english: string;
+  turkish: string;
+  error: string | null;
+  overlayClients: number;
+};
 
 export type OcrRegion = { x: number; y: number; w: number; h: number };
 
-export type DiscoveredConsole = { name: string; host: string; state: "ready" | "standby" };
 
 export type TvServerState = {
   running: boolean;
@@ -26,11 +38,19 @@ export type TvServerState = {
   startedAtMs: number;
 };
 
+export type TvDiscoveryState = {
+  available: boolean;
+  error: string | null;
+  waiting: Array<{ id: string; ip: string }>;
+  paired: Array<{ id: string; ip: string | null }>;
+};
+
 export type SendStatus = "sent" | "duplicate" | "no_clients" | "not_running";
 export type SendResult = { status: SendStatus; clients: number };
 
 export interface Ps5TranslatorNativeModule {
-  // ---- implemented (Kotlin) ----
+  getTvDiscovery(): Promise<TvDiscoveryState>;
+  approveDiscoveredTv(id: string, code: string): Promise<void>;
   getServerState(): Promise<TvServerState>;
   getLocalIpAddress(): Promise<string | null>;
   startTvServer(port: number, allowedTvIp: string | null): Promise<TvServerState>;
@@ -42,25 +62,55 @@ export interface Ps5TranslatorNativeModule {
   isIgnoringBatteryOptimizations(): Promise<boolean>;
   requestIgnoreBatteryOptimizations(): Promise<void>;
   addListener(event: "onServerState", cb: (s: TvServerState) => void): { remove: () => void };
-  // ---- later phases (not implemented natively yet) ----
-  discoverConsoles?(timeoutMs: number): Promise<DiscoveredConsole[]>;
-  registerConsole?(host: string, psnAccountIdBase64: string, pin: string): Promise<{ registKey: string; morning: string }>;
-  startSession?(host: string): Promise<void>;
-  stopSession?(): Promise<void>;
-  configureOcr?(region: OcrRegion, intervalMs: number, minConfidence: number): Promise<void>;
-  ensureOfflineModel?(source: string, target: string): Promise<void>;
-  translateOffline?(text: string, source: string, target: string): Promise<string>;
+  hasOverlayPermission(): Promise<boolean>;
+  requestOverlayPermission(): Promise<void>;
+  showTranslationOverlay(text: string): Promise<void>;
+  startScreenCapture(): Promise<void>;
+  startBackgroundTranslation(): Promise<void>;
+  stopBackgroundTranslation(): Promise<void>;
+  getBackgroundTranslationStatus(): Promise<{enabled: boolean; status: string; english: string; turkish: string}>;
+  stopScreenCapture(): Promise<void>;
+  recognizeLatestScreen(): Promise<Array<{text: string; left: number; top: number; right: number; bottom: number}>>;
+  openExternalRemotePlay(): Promise<boolean>;
+  discoverConsoles(timeoutMs: number): Promise<DiscoveredConsole[]>;
+  registerConsole(host: string, psnAccountIdBase64: string, pin: string): Promise<ConsolePairing>;
+  getConsolePairing(reference: string): Promise<ConsolePairing>;
+  getInstalledVersionName(): Promise<string | null>;
+  isConsoleRegistered(host: string): Promise<boolean>;
+  forgetConsole(reference: string): Promise<void>;
+  startSession(host: string, options: { settingsJson: string; keepWifiAwake: boolean; pairingReference?: string }): Promise<void>;
+  updateTranslation(settingsJson: string): Promise<void>;
+  getCloudStatus(): Promise<string>;
+  saveCloudKey(key: string): Promise<void>;
+  revealCloudKey(): Promise<string | null>;
+  deleteCloudKey(): Promise<void>;
+  testCloudConnection(daily: number, monthly: number): Promise<string>;
+  getTranslationMetrics(): Promise<string>;
+  setScreenOcrDiagnostics(enabled: boolean): Promise<void>;
+  getScreenOcrDiagnostics(): Promise<string>;
+  isScreenOcrDiagnosticsEnabled(): Promise<boolean>;
+  getArchiveOverview(): Promise<string>;
+  createArchiveGame(name: string): Promise<string>;
+  getArchivePage(game: string, search: string, before: number): Promise<string>;
+  editArchiveRecord(id: number, translated: string): Promise<void>;
+  deleteArchiveRecord(id: number): Promise<void>;
+  exportTranslationArchive(game: string | null): Promise<string>;
+  importTranslationArchive(): Promise<string>;
+  getLanguageModels(): Promise<string[]>;
+  downloadLanguageModel(language: string): Promise<void>;
+  removeLanguageModel(language: string): Promise<void>;
+  stopSession(): Promise<void>;
+  getRemotePlayStatus(): Promise<RemotePlayStatus>;
+  captureRemoteRegionPreview(): Promise<{ data: string; width: number; height: number } | null>;
+  translateOffline(text: string, source: string, target: string): Promise<string>;
 }
 
 export const nativeModule = requireOptionalNativeModule<Ps5TranslatorNativeModule>("Ps5Translator");
 export const nativeAvailable = nativeModule != null;
 
 export function hasNative(fn: keyof Ps5TranslatorNativeModule): boolean {
-  return nativeModule != null && typeof (nativeModule as any)[fn] === "function";
+  return nativeModule != null && typeof nativeModule[fn] === "function";
 }
 
 export const NATIVE_REQUIRED_MESSAGE =
-  "TV sunucusu yerel Android modülünde çalışır. Expo Go ve web önizlemede yoktur; Android APK derlemesi (Publish → Android build) ile kurulan uygulamada çalışır.";
-
-export const NOT_IMPLEMENTED_MESSAGE =
-  "Bu özellik henüz uygulanmadı (PS5 Remote Play / chiaki-ng aşaması). Sahte bağlantı gösterilmiyor.";
+  "PS5 bağlantısı ve TV sunucusu Android APK ile kullanılabilir.";

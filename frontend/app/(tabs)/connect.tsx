@@ -1,5 +1,6 @@
 import * as Network from "expo-network";
-import { useEffect, useState } from "react";
+import { useFocusEffect } from "expo-router";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Platform, Text, useWindowDimensions, View } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -9,7 +10,10 @@ import { TvServerPanel } from "@/src/components/TvServerPanel";
 import { Button, Card, Field, Notice, SectionTitle, StatusBadge } from "@/src/components/ui";
 import { fonts, radius, space } from "@/src/fonts";
 import { usesNativeTabs } from "@/src/navigation";
-import { hasNative, nativeModule, NOT_IMPLEMENTED_MESSAGE, Ps5TranslatorNativeModule } from "@/src/native/bridge";
+import { hasNative, nativeModule, NATIVE_REQUIRED_MESSAGE, Ps5TranslatorNativeModule } from "@/src/native/bridge";
+import { changeConsoleAddress, credentialSlot, mergeByConsoleIdentity,
+  nextConsoleId, validConsoleAddress } from "@/src/native/consoleRecords";
+import { useRemotePlay } from "@/src/native/RemotePlayProvider";
 import { PSN_ACCOUNT_KEY, useSettings } from "@/src/settings";
 import { makeStyles, useTheme } from "@/src/theme";
 import { useTvServer } from "@/src/tv/TvServerProvider";
@@ -26,13 +30,17 @@ export default function ConnectScreen() {
   const bottomChrome = usesNativeTabs ? insets.bottom : 0;
   const { width } = useWindowDimensions();
   const wide = width >= 900;
-  const { settings, update } = useSettings();
+  const { settings, ready, update } = useSettings();
+  const { status, discoverConsoles, discoveryError } = useRemotePlay();
+  const operation = useRef(false);
 
   const [tabletIp, setTabletIp] = useState<string | null>(null);
   const [wifi, setWifi] = useState<string>("");
   const [name, setName] = useState("");
   const [host, setHost] = useState("");
   const [hostErr, setHostErr] = useState<string | null>(null);
+  const [ipEdit, setIpEdit] = useState<{ id: string; value: string } | null>(null);
+  const [editError, setEditError] = useState<string | null>(null);
   const [accountId, setAccountId] = useState("");
   const [accountSaved, setAccountSaved] = useState(false);
   const [pin, setPin] = useState("");
@@ -41,52 +49,59 @@ export default function ConnectScreen() {
   const [psMsg, setPsMsg] = useState<Msg>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
-  const loadNetwork = async () => {
-    try {
-      const [ip, st] = await Promise.all([Network.getIpAddressAsync(), Network.getNetworkStateAsync()]);
+  const loadNetwork = () => Promise.all([Network.getIpAddressAsync(), Network.getNetworkStateAsync()])
+    .then(([ip, state]) => {
       setTabletIp(ip && ip !== "0.0.0.0" ? ip : null);
-      setWifi(st.type === Network.NetworkStateType.WIFI ? "Wi-Fi" : String(st.type ?? "Bilinmiyor"));
-    } catch {
-      setTabletIp(null);
-    }
-  };
+      setWifi(state.type === Network.NetworkStateType.WIFI ? "Wi-Fi" : String(state.type ?? "Bilinmiyor"));
+    }).catch(() => setTabletIp(null));
 
   useEffect(() => {
     loadNetwork();
-    storage.secureGet(PSN_ACCOUNT_KEY, null).then((v) => setAccountSaved(!!v));
+    if (Platform.OS === "android") storage.secureGet(PSN_ACCOUNT_KEY, null).then((v) => setAccountSaved(!!v));
   }, []);
 
-  const needNative = async (key: string, setMsg: (m: Msg) => void, fn: () => Promise<string>, nativeFn: keyof Ps5TranslatorNativeModule) => {
+  const needNative = useCallback(async (key: string, setMsg: (m: Msg) => void, fn: () => Promise<string>, nativeFn: keyof Ps5TranslatorNativeModule) => {
+    if (operation.current) return;
     if (!hasNative(nativeFn)) {
-      setMsg({ kind: "warning", text: NOT_IMPLEMENTED_MESSAGE });
+      setMsg({ kind: "warning", text: NATIVE_REQUIRED_MESSAGE });
       return;
     }
+    operation.current = true;
     setBusy(key);
     try {
       setMsg({ kind: "success", text: await fn() });
-    } catch (e: any) {
-      setMsg({ kind: "error", text: e?.message ?? "Bilinmeyen hata" });
+    } catch (cause) {
+      setMsg({ kind: "error", text: cause instanceof Error ? cause.message : "Bilinmeyen hata" });
     } finally {
+      operation.current = false;
       setBusy(null);
     }
-  };
+  }, []);
 
   const addConsole = () => {
-    if (!IP_RE.test(host.trim())) {
+    const address = host.trim();
+    if (!validConsoleAddress(address)) {
       setHostErr("Geçerli bir IPv4 adresi girin (örn. 192.168.1.40)");
       return;
     }
     setHostErr(null);
-    update({ consoles: [...settings.consoles, { id: String(Date.now()), name: name.trim() || "PS5", host: host.trim(), registered: false }] });
+    update(current => {
+      const existing = current.consoles.find(console => console.host === address);
+      if (existing) return { selectedConsoleId: existing.id };
+      const console = { id: nextConsoleId(current.consoles, "manual:" + address),
+        name: name.trim() || "PS5", host: address, registered: false };
+      return { consoles: [...current.consoles, console], selectedConsoleId: console.id };
+    });
     setName("");
     setHost("");
     setPsMsg({ kind: "success", text: "Konsol eklendi. Bağlanmak için cihaz kaydı gerekir." });
   };
 
   const saveAccount = async () => {
+    if (!hasNative("registerConsole")) return;
     const v = accountId.trim();
-    if (!/^[A-Za-z0-9+/=]{8,}$/.test(v)) {
-      setPsMsg({ kind: "error", text: "PSN Account ID base64 formatında olmalıdır (kullanıcı adı veya şifre DEĞİL)." });
+    if (!/^[A-Za-z0-9+/]{11}=?$/.test(v)) {
+      setPsMsg({ kind: "error", text: "PSN Account ID, Base64 biçiminde 8 bayt olmalıdır." });
       return;
     }
     const ok = await storage.secureSet(PSN_ACCOUNT_KEY, v);
@@ -95,29 +110,50 @@ export default function ConnectScreen() {
     setPsMsg(ok ? { kind: "success", text: "PSN Account ID cihazın güvenli deposuna kaydedildi." } : { kind: "error", text: "Güvenli depoya yazılamadı." });
   };
 
+  const discover = useCallback(() => needNative("discover", setPsMsg, async () => {
+    await discoverConsoles();
+    return "Ağdaki PS5 kayıtları güncellendi.";
+  }, "discoverConsoles"), [discoverConsoles, needNative]);
+
+  const hasSavedConsoles = settings.consoles.some(console => console.registered);
+  useFocusEffect(useCallback(() => {
+    if (ready && !hasSavedConsoles && hasNative("discoverConsoles")) void discover();
+  }, [ready, hasSavedConsoles, discover]));
+
+  const saveIp = () => {
+    if (!ipEdit || status?.active || operation.current) return;
+    try {
+      update(changeConsoleAddress(settings, ipEdit.id, ipEdit.value.trim()));
+      setIpEdit(null);
+      setPsMsg({ kind: "success", text: "PS5 IP adresi kaydedildi." });
+    } catch (cause) {
+      setEditError(cause instanceof Error ? cause.message : "IP adresi kaydedilemedi.");
+    }
+  };
+
+  const selected = settings.consoles.find((console) => console.id === settings.selectedConsoleId)
+    ?? settings.consoles.find((console) => console.registered) ?? settings.consoles[0];
+
   const tvServer = useTvServer();
   const shownIp = tvServer.state?.localIp ?? tabletIp;
   const wsUrl = `ws://${shownIp ?? "TABLET_IP"}:${settings.tvPort}`;
 
   const ps5 = (
     <View style={wide ? { flex: 1 } : undefined}>
-      <SectionTitle title="PS5 bağlantısı" subtitle="chiaki-ng motoru · sonraki aşama" />
+      <SectionTitle title="PS5 bağlantısı" subtitle="Yerel ağ · Remote Play" />
       <Card testID="ps5-section">
         <View style={styles.rowBetween}>
-          <Text style={styles.label}>Remote Play motoru</Text>
-          <StatusBadge kind="native" label="Henüz uygulanmadı (sonraki aşama)" testID="ps5-engine-badge" />
+          <Text style={styles.label}>Remote Play oturumu</Text>
+          <StatusBadge kind={status?.error ? "error" : status?.active ? "ready" : "idle"}
+            label={status?.session ?? "Kapalı"} testID="ps5-engine-badge" />
         </View>
-        <Button testID="discover-consoles-button" label="Ağda konsol bul" icon="search-outline" variant="secondary" loading={busy === "discover"}
-          onPress={() => needNative("discover", setPsMsg, async () => {
-            const list = await nativeModule!.discoverConsoles!(3000);
-            return list.length ? `${list.length} konsol bulundu: ${list.map((c) => `${c.name} (${c.host})`).join(", ")}` : "Konsol bulunamadı. PS5 açık ve aynı ağda mı?";
-          }, "discoverConsoles")}
-        />
+        <Button testID="discover-consoles-button" label="Ağda konsol bul" icon="search-outline" variant="secondary"
+          loading={busy === "discover"} disabled={busy !== null} onPress={discover} />
         <View style={styles.divider} />
         <Text style={styles.label}>Manuel ekle</Text>
         <Field testID="console-name-input" label="Ad" placeholder="Salon PS5" value={name} onChangeText={setName} />
         <Field testID="console-ip-input" label="PS5 IP adresi" placeholder="192.168.1.40" keyboardType="numbers-and-punctuation" autoCapitalize="none" value={host} onChangeText={setHost} error={hostErr} />
-        <Button testID="add-console-button" label="PS5 ekle" icon="add-circle-outline" onPress={addConsole} />
+        <Button testID="add-console-button" label="PS5 ekle" icon="add-circle-outline" disabled={busy !== null} onPress={addConsole} />
         {settings.consoles.length ? (
           <View style={{ gap: space.sm }} testID="console-list">
             {settings.consoles.map((c) => (
@@ -126,52 +162,70 @@ export default function ConnectScreen() {
                   <Text style={styles.consoleName}>{c.name}</Text>
                   <Text style={styles.meta}>{c.host} · {c.registered ? "Kayıtlı" : "Kayıtsız"}</Text>
                 </View>
-                <Button testID={`remove-console-${c.id}`} label="Sil" variant="danger" style={{ minHeight: 44 }} onPress={() => update({ consoles: settings.consoles.filter((x) => x.id !== c.id) })} />
+                <Button testID={`select-console-${c.id}`} label={selected?.id === c.id ? "Seçili" : "Seç"}
+                  variant="secondary" disabled={selected?.id === c.id || status?.active}
+                  onPress={() => update({ selectedConsoleId: c.id })} />
+                <Button testID={`remove-console-${c.id}`} label="Sil" variant="danger" style={{ minHeight: 44 }}
+                  disabled={status?.active || busy !== null}
+                  onPress={() => needNative("forget", setPsMsg, async () => {
+                    await nativeModule!.forgetConsole(credentialSlot(c));
+                    update(current => ({
+                      consoles: current.consoles.filter(item => item.id !== c.id),
+                      selectedConsoleId: current.selectedConsoleId === c.id ? null : current.selectedConsoleId,
+                    }));
+                    return "Konsol kaldırıldı.";
+                  }, "forgetConsole")} />
               </View>
             ))}
           </View>
         ) : null}
+        {selected && !ipEdit ? (
+          <Button testID="edit-console-ip-button" label="IP Düzenle" variant="secondary"
+            disabled={busy !== null || status?.active} onPress={() => {
+              setIpEdit({ id: selected.id, value: selected.host });
+              setEditError(null);
+            }} />
+        ) : null}
+        {ipEdit ? <>
+          <Field testID="edit-console-ip-input" label={(settings.consoles.find(console => console.id === ipEdit.id)?.name ?? "PS5") + " · IPv4 adresi"}
+            value={ipEdit.value} error={editError} autoCapitalize="none" keyboardType="numbers-and-punctuation"
+            editable={busy === null && !status?.active} onChangeText={value => setIpEdit({ ...ipEdit, value })} />
+          <View style={styles.rowBetween}>
+            <Button testID="save-console-ip-button" label="Kaydet" disabled={busy !== null || status?.active} onPress={saveIp} />
+            <Button label="İptal" variant="ghost" onPress={() => setIpEdit(null)} />
+          </View>
+        </> : null}
       </Card>
 
       <SectionTitle title="PSN kimliği ve cihaz kaydı" />
       <Card>
-        <Notice kind="info" text="PSN şifreniz bu uygulamada istenmez ve saklanmaz. Kayıt için yalnızca sayısal PSN Account ID (base64) ve PS5'te Ayarlar → Sistem → Remote Play → Cihazı Eşle ekranındaki 8 haneli PIN gerekir." />
+        <Notice kind="info" text="PSN Account ID ve PS5’in Ayarlar → Sistem → Remote Play → Cihazı Eşle ekranındaki 8 haneli PIN gerekir." />
         <View style={styles.rowBetween}>
           <Text style={styles.label}>PSN Account ID</Text>
           <StatusBadge kind={accountSaved ? "ready" : "idle"} label={accountSaved ? "Güvenli depoda" : "Girilmedi"} testID="psn-account-badge" />
         </View>
-        <Field testID="psn-account-id-input" label="Account ID (base64)" placeholder="ör. AbCdEfGh12A=" autoCapitalize="none" secureTextEntry value={accountId} onChangeText={setAccountId} />
-        <Button testID="save-psn-account-button" label="Güvenli kaydet" icon="lock-closed-outline" variant="secondary" onPress={saveAccount} disabled={!accountId.trim()} />
-        <Field testID="register-pin-input" label="PS5 eşleme PIN'i" placeholder="12345678" keyboardType="number-pad" maxLength={8} value={pin} onChangeText={setPin} />
-        <View style={styles.btnRow}>
-          <Button testID="register-console-button" label="Cihaz kaydı" icon="key-outline" style={{ flex: 1 }} loading={busy === "register"}
-            onPress={() => needNative("register", setPsMsg, async () => {
-              const c = settings.consoles[0];
-              if (!c) throw new Error("Önce bir PS5 ekleyin.");
-              const acc = await storage.secureGet(PSN_ACCOUNT_KEY, null);
-              if (!acc) throw new Error("Önce PSN Account ID kaydedin.");
-              if (!/^\d{8}$/.test(pin)) throw new Error("PIN 8 haneli olmalıdır.");
-              const r = await nativeModule!.registerConsole!(c.host, String(acc), pin);
-              await storage.secureSet(`regist_${c.id}`, JSON.stringify(r));
-              update({ consoles: settings.consoles.map((x) => (x.id === c.id ? { ...x, registered: true } : x)) });
-              return "Kayıt başarılı.";
-            }, "registerConsole")}
-          />
-        </View>
-        <View style={styles.btnRow}>
-          <Button testID="connect-ps5-button" label="Bağlan" icon="play-outline" style={{ flex: 1 }} loading={busy === "connect"}
-            onPress={() => needNative("connect", setPsMsg, async () => {
-              const c = settings.consoles.find((x) => x.registered);
-              if (!c) throw new Error("Kayıtlı konsol yok.");
-              await nativeModule!.startSession!(c.host);
-              return "Remote Play oturumu başladı (görüntü tablette gösterilmez).";
-            }, "startSession")}
-          />
-          <Button testID="disconnect-ps5-button" label="Bağlantıyı kes" icon="stop-outline" variant="secondary" style={{ flex: 1 }}
-            onPress={() => needNative("disconnect", setPsMsg, async () => { await nativeModule!.stopSession!(); return "Oturum kapatıldı."; }, "stopSession")}
-          />
-        </View>
-        {psMsg ? <Notice kind={psMsg.kind} text={psMsg.text} testID="ps5-message" /> : null}
+        <Field testID="psn-account-id-input" label="Account ID (base64)" placeholder="ör. AbCdEfGh12A=" autoCapitalize="none" secureTextEntry value={accountId} onChangeText={setAccountId} editable={hasNative("registerConsole")} />
+        <Button testID="save-psn-account-button" label="Güvenli kaydet" icon="lock-closed-outline" variant="secondary" onPress={saveAccount} disabled={!accountId.trim() || !hasNative("registerConsole")} />
+        <Field testID="register-pin-input" label="PS5 eşleme PIN'i" placeholder="12345678" keyboardType="number-pad" maxLength={8} secureTextEntry value={pin} onChangeText={setPin} />
+        <Button testID="register-console-button" label={selected ? `${selected.name} ile eşleştir` : "PS5 ile eşleştir"}
+          icon="key-outline" loading={busy === "register"} disabled={!selected || busy !== null || status?.active}
+          onPress={() => needNative("register", setPsMsg, async () => {
+            if (!selected) throw new Error("Önce bir PS5 seçin.");
+            const account = await storage.secureGet(PSN_ACCOUNT_KEY, null);
+            if (typeof account !== "string") throw new Error("Önce PSN Account ID kaydedin.");
+            if (!/^\d{8}$/.test(pin)) throw new Error("PIN 8 haneli olmalıdır.");
+            setPin("");
+            const pairing = await nativeModule!.registerConsole(selected.host, account, pin);
+            update(current => mergeByConsoleIdentity({
+              consoles: current.consoles.map(console => console.id === selected.id
+                ? { ...console, registered: pairing.registered, identity: pairing.identity,
+                  pairingReference: pairing.reference } : console),
+              selectedConsoleId: selected.id,
+            }));
+            return "Eşleştirme tamamlandı. Durum sekmesinden çeviriyi başlatabilirsiniz.";
+          }, "registerConsole")} />
+        {psMsg ? <Notice kind={psMsg.kind} text={psMsg.text} testID="ps5-message" /> :
+          discoveryError ? <Notice kind="warning" text={discoveryError} testID="ps5-discovery-message" /> : null}
       </Card>
     </View>
   );
@@ -191,7 +245,7 @@ export default function ConnectScreen() {
           value={tvIpDraft ?? settings.tvIp} error={tvIpErr}
           onChangeText={(v) => { setTvIpDraft(v); const t = v.trim(); if (!t || IP_RE.test(t)) { update({ tvIp: t }); setTvIpErr(null); } else setTvIpErr("Geçersiz IPv4 adresi (kaydedilmedi)"); }}
         />
-        <Text style={styles.meta}>TV uygulaması şu adrese bağlanır: {wsUrl} · mesaj formatı {'{"text":"..."}'}</Text>
+        <Text style={styles.meta}>TV uygulaması şu adrese bağlanır: {wsUrl}</Text>
       </Card>
       <View style={{ height: space.md }} />
       <TvServerPanel idPrefix="connect" />
@@ -226,7 +280,6 @@ const useStyles = makeStyles((c) => ({
   label: { fontFamily: fonts.textMedium, fontSize: 12, color: c.muted, textTransform: "uppercase", letterSpacing: 0.6 },
   divider: { height: 1, backgroundColor: c.divider },
   meta: { fontFamily: fonts.text, fontSize: 12, color: c.muted },
-  btnRow: { flexDirection: "row", gap: space.sm },
   consoleRow: { flexDirection: "row", alignItems: "center", gap: space.md, backgroundColor: c.surfaceTertiary, borderRadius: radius.sm, padding: space.md },
   consoleName: { fontFamily: fonts.textSemi, fontSize: 15, color: c.onSurface },
   ip: { fontFamily: fonts.display, fontSize: 34, color: c.brandPrimary, letterSpacing: 1 },

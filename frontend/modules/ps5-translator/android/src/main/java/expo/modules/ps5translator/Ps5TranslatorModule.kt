@@ -9,16 +9,31 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
+import expo.modules.kotlin.Promise
 import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.exception.Exceptions
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import expo.modules.kotlin.records.Field
+import expo.modules.kotlin.records.Record
+import com.google.android.gms.tasks.Tasks
+import com.google.mlkit.common.model.DownloadConditions
+import com.google.mlkit.nl.translate.TranslateLanguage
+import com.google.mlkit.nl.translate.Translation
+import com.google.mlkit.nl.translate.TranslatorOptions
+import java.util.concurrent.TimeUnit
 import expo.modules.ps5translator.core.SendStatus
 import expo.modules.ps5translator.core.ServerSnapshot
 
 private const val STATE_EVENT = "onServerState"
 
 class ServerStartException(message: String) : CodedException("ERR_TV_SERVER_START", message, null)
+
+class RemotePlayArguments : Record {
+  @Field var settingsJson: String = "{}"
+  @Field var keepWifiAwake: Boolean = true
+  @Field var pairingReference: String? = null
+}
 
 class Ps5TranslatorModule : Module() {
   private val context: Context
@@ -45,6 +60,283 @@ class Ps5TranslatorModule : Module() {
       ServerController.localIp = NetworkUtils.localIpv4(context)
       ServerController.wifiConnected = NetworkUtils.isOnWifi(context)
       toBundle(ServerController.core.snapshot())
+    }
+
+    AsyncFunction("getTvDiscovery") {
+      ServerController.discovery?.snapshot() ?: Bundle().apply {
+        putBoolean("available", false)
+        putString("error", ServerController.discoveryError)
+        putParcelableArrayList("waiting", arrayListOf<Bundle>())
+        putParcelableArrayList("paired", arrayListOf<Bundle>())
+      }
+    }
+
+    AsyncFunction("approveDiscoveredTv") { id: String, code: String ->
+      val discovery = ServerController.discovery ?: throw IllegalStateException("Önce TV sunucusunu başlatın.")
+      discovery.approve(id, code)
+    }
+
+    AsyncFunction("hasOverlayPermission") {
+      Settings.canDrawOverlays(context)
+    }
+
+    AsyncFunction("requestOverlayPermission") {
+      context.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)
+        .setData(Uri.parse("package:${context.packageName}"))
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    AsyncFunction("showTranslationOverlay") { text: String ->
+      mainHandler.post { TranslationOverlay.show(context, text) }
+    }
+
+    AsyncFunction("startScreenCapture") {
+      val intent = Intent(context, CapturePermissionActivity::class.java)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      context.startActivity(intent)
+    }
+
+    AsyncFunction("stopScreenCapture") {
+      context.stopService(Intent(context, ScreenCaptureService::class.java))
+    }
+
+    AsyncFunction("startBackgroundTranslation") {
+      BackgroundTranslator.start(context.applicationContext)
+    }
+
+    AsyncFunction("stopBackgroundTranslation") {
+      BackgroundTranslator.stop(context.applicationContext)
+    }
+
+    AsyncFunction("getBackgroundTranslationStatus") {
+      Bundle().apply {
+        putBoolean("enabled", BackgroundTranslator.enabled)
+        putString("status", BackgroundTranslator.status)
+        putString("english", BackgroundTranslator.lastEnglish)
+        putString("turkish", BackgroundTranslator.lastTurkish)
+      }
+    }
+
+    AsyncFunction("getScreenCaptureStatus") {
+      Bundle().apply {
+        putBoolean("hasFrame", ScreenCaptureFrames.latest != null)
+        putString("error", ScreenCaptureFrames.lastError)
+      }
+    }
+
+    AsyncFunction("recognizeLatestScreen") {
+      val frame = ScreenCaptureFrames.latest
+      if (frame.isNullOrEmpty()) ArrayList<Bundle>()
+      else ScreenTextRecognizer.recognize(frame)
+    }
+
+    // OCR is local to the device; returns all detected blocks and bounding boxes.
+    // Capture permission and frame acquisition are handled separately.
+    AsyncFunction("recognizeScreenFrame") { base64Frame: String ->
+      ScreenTextRecognizer.recognize(base64Frame)
+    }
+
+    AsyncFunction("registerConsole") { host: String, account: String, pin: String ->
+      pairingBundle(ConsoleCredentials.register(context, host.trim(), account, pin.trim()))
+    }
+
+    AsyncFunction("getConsolePairing") { reference: String ->
+      pairingBundle(ConsoleCredentials.inspect(context, reference))
+    }
+
+    AsyncFunction("getInstalledVersionName") {
+      @Suppress("DEPRECATION")
+      context.packageManager.getPackageInfo(context.packageName, 0).versionName
+    }
+
+    AsyncFunction("isConsoleRegistered") { host: String ->
+      val keys = runCatching { ConsoleCredentials.read(context, host.trim()) }.getOrNull()
+      keys?.fill(0)
+      keys != null
+    }
+
+    AsyncFunction("forgetConsole") { reference: String ->
+      val status = RemotePlayService.status
+      val identity = ConsoleCredentials.identityOf(context, reference)
+      require(status.pairingReference != reference && (identity == null || status.consoleIdentity != identity)) {
+        "PS5 kaydını silmeden önce çeviriyi durdurun."
+      }
+      ConsoleCredentials.remove(context, reference)
+    }
+
+    AsyncFunction("startSession") { host: String, args: RemotePlayArguments ->
+      require(isConsoleIpv4(host)) { "Geçerli bir PS5 IPv4 adresi girin." }
+      val reference = args.pairingReference ?: host
+      val keys = ConsoleCredentials.read(context, reference)
+        ?: error("Seçilen PS5'in eşleştirme kaydı bulunamadı.")
+      keys.fill(0)
+      RemotePlayService.start(context, host, reference, args.keepWifiAwake, args.settingsJson)
+    }
+
+    AsyncFunction("updateTranslation") { json: String -> RemotePlayService.configure(TranslationOptions.parse(json)) }
+
+    AsyncFunction("getCloudStatus") { promise: Promise ->
+      val app = context.applicationContext
+      val db = TranslationArchive.get(app)
+      db.reads.execute {
+        try {
+          val configured = GoogleKeyStore.read(app) != null
+          promise.resolve(db.currentUsage().put("configured", configured)
+            .put("status", if (configured) GoogleKeyStore.status else API_NOT_CONFIGURED).toString())
+        } catch (_: Exception) {
+          promise.reject("ERR_CLOUD_STATUS", "Google Cloud ayarları okunamadı.", null)
+        }
+      }
+    }
+
+    AsyncFunction("saveCloudKey") { key: String ->
+      GoogleKeyStore.save(context.applicationContext, key)
+      RemotePlayService.refreshCloud()
+    }
+
+    AsyncFunction("revealCloudKey") {
+      GoogleKeyStore.read(context.applicationContext)
+    }
+
+    AsyncFunction("deleteCloudKey") {
+      GoogleKeyStore.remove(context.applicationContext)
+      RemotePlayService.refreshCloud()
+    }
+
+    AsyncFunction("testCloudConnection") { daily: Int, monthly: Int, promise: Promise ->
+      val provider = GoogleCloudProvider(context.applicationContext, CloudLimits(
+        daily.coerceIn(0, 10000000), monthly.coerceIn(0, 100000000)))
+      provider.test().addOnCompleteListener { task ->
+        provider.close()
+        if (task.isSuccessful) promise.resolve("Google Cloud bağlı")
+        else promise.reject("ERR_CLOUD_TEST", task.exception?.message ?: "Google Cloud isteği tamamlanamadı.", null)
+      }
+    }
+
+    AsyncFunction("captureRemoteRegionPreview") {
+      if (RemotePlayService.status.active) RemoteRegionPreview.capture() else null
+    }
+
+    AsyncFunction("getTranslationMetrics") { TranslationMetrics.snapshot().toString() }
+    AsyncFunction("setScreenOcrDiagnostics") { enabled: Boolean -> ScreenOcrDiagnostics.configure(enabled) }
+    AsyncFunction("getScreenOcrDiagnostics") { ScreenOcrDiagnostics.snapshot() }
+    AsyncFunction("isScreenOcrDiagnosticsEnabled") { ScreenOcrDiagnostics.enabled }
+
+    AsyncFunction("getArchiveOverview") { promise: Promise ->
+      val db = TranslationArchive.get(context)
+      archiveTask(db, false, promise) {
+        org.json.JSONObject().put("games", db.games()).put("bytes", db.byteSize()).toString()
+      }
+    }
+
+    AsyncFunction("createArchiveGame") { name: String, promise: Promise ->
+      val db = TranslationArchive.get(context)
+      archiveTask(db, true, promise) { db.createGame(name) }
+    }
+
+    AsyncFunction("getArchivePage") { game: String, search: String, before: Double, promise: Promise ->
+      val db = TranslationArchive.get(context)
+      archiveTask(db, false, promise) { db.page(game, search, before.toLong()).toString() }
+    }
+
+    AsyncFunction("editArchiveRecord") { id: Double, translated: String, promise: Promise ->
+      val db = TranslationArchive.get(context)
+      archiveTask(db, true, promise) { db.edit(id.toLong(), translated); null }
+    }
+
+    AsyncFunction("deleteArchiveRecord") { id: Double, promise: Promise ->
+      val db = TranslationArchive.get(context)
+      archiveTask(db, true, promise) { db.delete(id.toLong()); null }
+    }
+
+    AsyncFunction("exportTranslationArchive") { game: String?, promise: Promise ->
+      ArchiveTransferActivity.open(context, true, game, promise)
+    }
+
+    AsyncFunction("importTranslationArchive") { promise: Promise ->
+      ArchiveTransferActivity.open(context, false, null, promise)
+    }
+
+    AsyncFunction("getLanguageModels") { promise: Promise ->
+      LanguageModels.downloaded().addOnCompleteListener { task ->
+        if (task.isSuccessful) promise.resolve(task.result.map { it.language }.sorted())
+        else promise.reject("ERR_ML_MODEL", "Dil paketleri okunamadı.", task.exception)
+      }
+    }
+
+    AsyncFunction("downloadLanguageModel") { language: String, promise: Promise ->
+      LanguageModels.download(language).addOnCompleteListener { task ->
+        if (task.isSuccessful) {
+          RemotePlayService.refreshModels()
+          promise.resolve()
+        } else promise.reject("ERR_ML_MODEL", "Dil paketi indirilemedi. İnternet bağlantısını kontrol edin.", task.exception)
+      }
+    }
+
+    AsyncFunction("removeLanguageModel") { language: String, promise: Promise ->
+      check(!RemotePlayService.status.active && !BackgroundTranslator.enabled) { "Dil paketini kaldırmadan önce çeviriyi durdurun." }
+      LanguageModels.remove(language).addOnCompleteListener { task ->
+        if (task.isSuccessful) promise.resolve()
+        else promise.reject("ERR_ML_MODEL", "Dil paketi kaldırılamadı.", task.exception)
+      }
+    }
+
+    AsyncFunction("translateOffline") { text: String, source: String, target: String ->
+      val from = TranslateLanguage.fromLanguageTag(source) ?: error("Kaynak dil desteklenmiyor.")
+      val to = TranslateLanguage.fromLanguageTag(target) ?: error("Hedef dil desteklenmiyor.")
+      val translator = Translation.getClient(TranslatorOptions.Builder().setSourceLanguage(from).setTargetLanguage(to).build())
+      try {
+        Tasks.await(translator.downloadModelIfNeeded(DownloadConditions.Builder().build()), 180, TimeUnit.SECONDS)
+        Tasks.await(translator.translate(text), 12, TimeUnit.SECONDS)
+      } finally { translator.close() }
+    }
+
+    AsyncFunction("stopSession") { RemotePlayService.stop(context) }
+
+    AsyncFunction("getRemotePlayStatus") {
+      val state = RemotePlayService.status
+      Bundle().apply {
+        putBoolean("active", state.active)
+        putInt("overlayClients", ServerController.core.overlayClientCount())
+        putString("host", state.host)
+        putString("pairingReference", state.pairingReference)
+        putString("consoleIdentity", state.consoleIdentity)
+        putString("console", state.console)
+        putString("session", state.session)
+        putString("video", state.video)
+        putString("ocr", state.ocr)
+        putString("translation", state.translation)
+        putString("english", state.english)
+        putString("turkish", state.turkish)
+        putString("error", state.error)
+      }
+    }
+
+    AsyncFunction("discoverConsoles") { timeoutMs: Int ->
+      ArrayList(ConsoleDiscovery.scan(timeoutMs).map { console ->
+        Bundle().apply {
+          putString("name", console.name)
+          putString("host", console.host)
+          putString("identity", console.identity)
+          putString("state", if (console.standby) "standby" else "ready")
+        }
+      })
+    }
+
+    // Temporary real-video path: open a separately installed Chiaki client.
+    // The user pairs the PS5 in Chiaki. MediaProjection then captures its screen.
+    // This is NOT an embedded Remote Play session or a headless stream.
+    AsyncFunction("openExternalRemotePlay") {
+      val packages = listOf("com.streetpea.chiaki4deck", "com.metallic.chiaki", "com.chiaki")
+      val pm = context.packageManager
+      val launch = packages.firstNotNullOfOrNull { packageName ->
+        pm.getLaunchIntentForPackage(packageName)
+      } ?: throw IllegalStateException(
+        "Chiaki Android uygulaması bulunamadı. Önce uyumlu Chiaki istemcisini kurup PS5 eşleştirmesini orada yapın."
+      )
+      launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      context.startActivity(launch)
+      true
     }
 
     AsyncFunction("getLocalIpAddress") {
@@ -123,6 +415,24 @@ class Ps5TranslatorModule : Module() {
         context.startActivity(intent)
       } catch (_: Throwable) {
         context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+      }
+    }
+  }
+
+  private fun pairingBundle(pairing: ConsolePairing) = Bundle().apply {
+    putString("reference", pairing.reference)
+    putString("identity", pairing.identity)
+    putBoolean("registered", pairing.registered)
+  }
+
+  private fun archiveTask(db: TranslationArchive, write: Boolean, promise: Promise, action: () -> Any?) {
+    val executor = if (write) db.writes else db.reads
+    executor.execute {
+      try { promise.resolve(action()) }
+      catch (e: Exception) {
+        val message = if (e is IllegalArgumentException || e is IllegalStateException) e.message
+          else "Arşiv işlemi tamamlanamadı."
+        promise.reject("ERR_ARCHIVE", message, null)
       }
     }
   }

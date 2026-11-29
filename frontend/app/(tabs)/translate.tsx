@@ -1,6 +1,7 @@
 import { Ionicons } from "@react-native-vector-icons/ionicons";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { requireOptionalNativeModule } from "expo";
 import { ActivityIndicator, RefreshControl, Text, useWindowDimensions, View } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -10,6 +11,7 @@ import { ScreenHeader } from "@/src/components/ScreenHeader";
 import { Button, Card, Field, Notice, SectionTitle, StatusBadge } from "@/src/components/ui";
 import { fonts, radius, space } from "@/src/fonts";
 import { usesNativeTabs } from "@/src/navigation";
+import { useRemotePlay } from "@/src/native/RemotePlayProvider";
 import { usePipeline } from "@/src/pipeline/PipelineProvider";
 import { makeStyles, useTheme } from "@/src/theme";
 
@@ -21,7 +23,33 @@ export default function TranslateScreen() {
   const { width } = useWindowDimensions();
   const wide = width >= 900;
   const { state, ingest, clear } = usePipeline();
+  const { status: live } = useRemotePlay();
   const [input, setInput] = useState("");
+  const [captureOn, setCaptureOn] = useState(false);
+  const [ocrError, setOcrError] = useState("");
+  const [backgroundStatus, setBackgroundStatus] = useState("idle");
+  const nativeCapture = requireOptionalNativeModule<{
+    hasOverlayPermission(): Promise<boolean>;
+    requestOverlayPermission(): Promise<void>;
+    startScreenCapture(): Promise<void>;
+    startBackgroundTranslation(): Promise<void>;
+    stopBackgroundTranslation(): Promise<void>;
+    getBackgroundTranslationStatus(): Promise<{status: string; enabled: boolean; english: string; turkish: string}>;
+    stopScreenCapture(): Promise<void>;
+    recognizeLatestScreen(): Promise<Array<{ text: string; left: number; top: number; right: number; bottom: number }>>;
+  }>("Ps5Translator");
+
+  useEffect(() => {
+    if (!captureOn || !nativeCapture) return;
+    const timer = setInterval(async () => {
+      try {
+        const result = await nativeCapture.getBackgroundTranslationStatus();
+        setBackgroundStatus(result.status);
+      } catch (e) { setOcrError(String(e)); }
+    }, 2500);
+    return () => clearInterval(timer);
+  }, [captureOn]);
+
   const qc = useQueryClient();
 
   const history = useQuery({ queryKey: ["history"], queryFn: fetchHistory });
@@ -39,22 +67,22 @@ export default function TranslateScreen() {
           <StatusBadge kind={badge} testID="engine-state-badge" />
         </View>
         <Text testID="detected-english-text" style={styles.en}>
-          {state.english || "Henüz metin yok"}
+          {(live?.active ? live.english : state.english) || "Henüz metin yok"}
         </Text>
         <View style={styles.divider} />
         <Text style={styles.label}>Türkçe çeviri</Text>
         <Text testID="turkish-translation-text" style={styles.tr}>
-          {state.engineState === "translating" && !state.turkish ? "Çevriliyor…" : state.turkish || "—"}
+          {live?.active ? live.turkish || "—" : state.engineState === "translating" && !state.turkish ? "Çevriliyor…" : state.turkish || "—"}
         </Text>
         {state.error ? <Notice kind="error" text={state.error} testID="translation-error" /> : null}
         <Text testID="pipeline-last-event" style={styles.meta}>
           {state.lastEvent}
           {state.lastLatencyMs != null ? ` · ${state.lastLatencyMs} ms${state.lastCached ? " (önbellek)" : ""}` : ""}
         </Text>
-        <Button testID="clear-translation-button" label="Çeviriyi temizle" icon="close-circle-outline" variant="secondary" onPress={clear} />
+        <Button testID="clear-translation-button" label="Çeviriyi temizle" icon="close-circle-outline" variant="secondary" onPress={clear} disabled={live?.active} />
       </Card>
 
-      <SectionTitle title="TV'ye giden mesaj" subtitle="Mevcut Tizen formatı, değiştirilmedi" />
+      <SectionTitle title="Manuel test mesajı" />
       <Card testID="tv-payload-card">
         <Text testID="tv-payload-text" style={styles.mono}>
           {state.lastPayload ?? '{"text":""}'}
@@ -68,7 +96,42 @@ export default function TranslateScreen() {
         ) : null}
       </Card>
 
-      <SectionTitle title="Hattı test et" subtitle="Yerel OCR gelene kadar OCR çıktısını buraya elle girin" />
+      <SectionTitle title="Tablet ekranını çevir" subtitle="Android ekran paylaşımı izni gerekir" />
+      <Card>
+        <Button label="Ekran üstü gösterim izni ver" icon="layers-outline"
+          disabled={!nativeCapture}
+          onPress={async () => {
+            if (!(await nativeCapture?.hasOverlayPermission())) await nativeCapture?.requestOverlayPermission();
+          }} />
+        <View style={styles.btnRow}>
+          <Button label="Ekran okumayı başlat" icon="scan-outline"
+            disabled={!nativeCapture || captureOn || live?.active}
+            onPress={async () => {
+              try {
+                if (!(await nativeCapture?.hasOverlayPermission())) {
+                  setOcrError("Önce ekran üstü gösterim iznini verin.");
+                  return;
+                }
+                await nativeCapture?.startBackgroundTranslation();
+                await nativeCapture?.startScreenCapture();
+                setOcrError("");
+                setCaptureOn(true);
+              } catch (e) { setOcrError(String(e)); }
+            }} style={{ flex: 1 }} />
+          <Button label="Durdur" icon="stop-circle-outline" variant="secondary"
+            disabled={!captureOn}
+            onPress={async () => {
+              setCaptureOn(false);
+              await nativeCapture?.stopBackgroundTranslation();
+              await nativeCapture?.stopScreenCapture();
+            }} style={{ flex: 1 }} />
+        </View>
+        <Text style={styles.meta}>{captureOn ? `Arka plan çevirisi: ${backgroundStatus}` : "Ekran OCR taraması kapalı"}</Text>
+        {!nativeCapture ? <Notice kind="warning" text="Bu özellik için native Android APK gerekir." /> : null}
+        {ocrError ? <Notice kind="error" text={ocrError} /> : null}
+      </Card>
+
+      <SectionTitle title="Metinle çeviriyi test et" />
       <Card>
         <Field
           testID="manual-ocr-input"
@@ -80,13 +143,12 @@ export default function TranslateScreen() {
           style={{ minHeight: 72, paddingTop: space.md, textAlignVertical: "top" }}
         />
         <View style={styles.btnRow}>
-          <Button testID="manual-ocr-submit-button" label="Hatta gönder" icon="send-outline" onPress={() => ingest(input)} disabled={!input.trim()} style={{ flex: 1 }} />
-          <Button testID="manual-ocr-empty-button" label="Altyazı kayboldu" icon="eye-off-outline" variant="secondary" onPress={() => ingest("")} style={{ flex: 1 }} />
+          <Button testID="manual-ocr-submit-button" label="Hatta gönder" icon="send-outline" onPress={() => ingest(input)} disabled={!input.trim() || live?.active} style={{ flex: 1 }} />
+          <Button testID="manual-ocr-empty-button" label="Altyazı kayboldu" icon="eye-off-outline" variant="secondary" onPress={() => ingest("")} disabled={live?.active} style={{ flex: 1 }} />
         </View>
         <Text testID="pipeline-stats" style={styles.meta}>
           Alınan {state.stats.received} · Çevrilen {state.stats.translated} · Tekrar atlanan {state.stats.skippedSame} · Filtrelenen {state.stats.ignored}
         </Text>
-        <Notice kind="info" text="Bu test gerçek çeviri, tekrar engelleme, gürültü filtresi ve temizleme gecikmesini çalıştırır. Gerçek OCR kaynağı (PS5 görüntüsü) sonraki aşamada bağlanacak." />
       </Card>
     </View>
   );
@@ -129,7 +191,7 @@ export default function TranslateScreen() {
         bottomOffset={24}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={[styles.content, { paddingBottom: bottomChrome + space.xl }]}
-        refreshControl={<RefreshControl refreshing={history.isRefetching} onRefresh={() => history.refetch()} tintColor={colors.brandPrimary} />}
+        refreshControl={<RefreshControl refreshing={history.isRefetching} onRefresh={() => { void history.refetch(); }} tintColor={colors.brandPrimary} />}
       >
         {wide ? (
           <View style={{ flexDirection: "row", gap: space.xl }}>
