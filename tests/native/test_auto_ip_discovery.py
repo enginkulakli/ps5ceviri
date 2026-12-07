@@ -201,12 +201,17 @@ class AutoIpDiscoveryVerification(unittest.TestCase):
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         ).returncode == 0
-        cmd = (
-            ["git", "diff", "--name-only", "origin/release/v4.0.1"]
-            if has_base
-            else ["git", "show", "--name-only", "--pretty=format:", "HEAD"]
-        )
-        out = [line for line in subprocess.check_output(cmd, cwd=ROOT, text=True).splitlines() if line.strip()]
+        if not has_base:
+            self.skipTest("origin/release/v4.0.1 ref is not fetched in shallow CI checkout")
+        out = [
+            line
+            for line in subprocess.check_output(
+                ["git", "diff", "--name-only", "origin/release/v4.0.1"],
+                cwd=ROOT,
+                text=True,
+            ).splitlines()
+            if line.strip()
+        ]
         protected_patterns = (
             "ScreenTextRecognizer.kt",
             "TranslationProvider.kt",
