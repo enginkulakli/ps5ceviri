@@ -102,6 +102,8 @@ internal class SmartPhoneTracker(
     if (activeOverlays.isEmpty()) return false
     val incomingCanon = SmartTextMatcher.canonicalKey(detection.text)
     if (incomingCanon.isEmpty()) return false
+    // Never drop an OCR detection that matches an active original source block (e.g. loanwords/proper nouns).
+    if (blocks.any { SmartTextMatcher.areEquivalent(it.source, detection.text) }) return false
     for ((overlayText, overlayRect) in activeOverlays) {
       val overlayCanon = SmartTextMatcher.canonicalKey(overlayText)
       if (overlayCanon.isEmpty()) continue
@@ -129,10 +131,8 @@ internal class SmartPhoneTracker(
     cacheLookup: (String) -> String? = { null },
     activeOverlays: List<Pair<String, FrameRect>> = emptyList(),
   ) {
-    val overlaysForEchoGuard = if (activeOverlays.isNotEmpty()) {
-      activeOverlays
-    } else {
-      blocks.mapNotNull { b -> b.translated?.let { it to b.rect } }
+    val overlaysForEchoGuard = activeOverlays.filter { (overlayText, _) ->
+      blocks.none { SmartTextMatcher.areEquivalent(it.source, overlayText) }
     }
     val filteredDetections = detections
       .mapNotNull { det ->
