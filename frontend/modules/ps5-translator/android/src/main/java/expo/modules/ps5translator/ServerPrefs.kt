@@ -22,4 +22,9 @@ class ServerPrefs(context: Context) {
   var startOnBoot: Boolean
     get() = sp.getBoolean("start_on_boot", false)
     set(v) = sp.edit().putBoolean("start_on_boot", v).apply()
+
+  /** Last learned Samsung TV hardware identity (`mac:...` / `id:...` / `ssdp:...`) for IP-change tracking. */
+  var knownTvIdentity: String?
+    get() = sp.getString("known_tv_identity", null)
+    set(v) = sp.edit().putString("known_tv_identity", v).apply()
 }

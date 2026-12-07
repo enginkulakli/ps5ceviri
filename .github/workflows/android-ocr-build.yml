@@ -15,6 +15,7 @@ on:
       - feature/v3.2-stability
       - fix/v3.2.1-performance
       - feature/v3.2.2-translation-modes
+      - fix/v4.0.2-auto-ip-discovery
     paths:
       - 'frontend/**'
       - 'tests/native/**'

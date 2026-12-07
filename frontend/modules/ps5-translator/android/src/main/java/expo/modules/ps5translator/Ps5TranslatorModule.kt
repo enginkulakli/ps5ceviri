@@ -57,9 +57,14 @@ class Ps5TranslatorModule : Module() {
     }
 
     AsyncFunction("getServerState") {
+      ServerController.attachContext(context)
       ServerController.localIp = NetworkUtils.localIpv4(context)
       ServerController.wifiConnected = NetworkUtils.isOnWifi(context)
-      toBundle(ServerController.core.snapshot())
+      val snap = ServerController.core.snapshot()
+      if (snap.running && ServerController.discovery?.isHealthy() != true && snap.port != 8790) {
+        SubtitleServerService.checkHealth(context)
+      }
+      toBundle(snap)
     }
 
     AsyncFunction("getTvDiscovery") {
@@ -371,7 +376,11 @@ class Ps5TranslatorModule : Module() {
 
     AsyncFunction("setAllowedTvIp") { ip: String? ->
       val v = ip?.trim()?.takeIf { it.isNotEmpty() }
-      ServerPrefs(context).allowedIp = v
+      val prefs = ServerPrefs(context)
+      if (prefs.allowedIp != v) {
+        prefs.allowedIp = v
+        ServerController.resetManualTvOverride(context)
+      }
       ServerController.core.setAllowedIp(v)
     }
 

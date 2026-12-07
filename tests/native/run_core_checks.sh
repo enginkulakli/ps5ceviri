@@ -15,3 +15,4 @@ printf 'QUIT\n' | java -cp "$build_dir/harness.jar:$NATIVE_TEST_CLASSPATH" Harne
 java -cp "$build_dir/harness.jar:$NATIVE_TEST_CLASSPATH" V321LatencyComparisonKt
 java -cp "$build_dir/harness.jar:$NATIVE_TEST_CLASSPATH" V322PhoneChecksKt
 node --test tests/native/{console_records,region_geometry}.test.mjs
+python3 -m unittest tests/native/test_auto_ip_discovery.py

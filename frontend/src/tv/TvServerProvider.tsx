@@ -38,11 +38,22 @@ export function TvServerProvider({ children }: { children: React.ReactNode }) {
   const [notifPermission, setNotifPermission] = useState<NotifPermission>(needsNotifPermission ? "unknown" : "not_needed");
   const [batteryExempt, setBatteryExempt] = useState<boolean | null>(null);
   const autoStarted = useRef(false);
+  const userStopped = useRef(false);
+  const startingRef = useRef(false);
+  const autoConnectRef = useRef(settings.autoConnect);
+  const readyRef = useRef(ready);
+  const startRef = useRef<() => Promise<void>>(async () => {});
+  autoConnectRef.current = settings.autoConnect;
+  readyRef.current = ready;
 
   const refresh = useCallback(async () => {
     if (!nativeModule) return;
     try {
-      setState(await nativeModule.getServerState());
+      const latest = await nativeModule.getServerState();
+      setState(latest);
+      if (readyRef.current && autoConnectRef.current && !userStopped.current && !startingRef.current && !latest.running) {
+        void startRef.current();
+      }
       setBatteryExempt(await nativeModule.isIgnoringBatteryOptimizations());
       if (needsNotifPermission) {
         const ok = await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS);
@@ -56,7 +67,13 @@ export function TvServerProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!nativeModule) return;
-    const sub = nativeModule.addListener("onServerState", (s) => setState((prev) => ({ ...(prev ?? s), ...s, localIp: s.localIp ?? prev?.localIp ?? null })));
+    const sub = nativeModule.addListener("onServerState", (s) =>
+      setState((prev) => ({
+        ...(prev ?? s),
+        ...s,
+        localIp: s.wifiConnected ? (s.localIp ?? prev?.localIp ?? null) : s.localIp,
+      })),
+    );
     refresh();
     const app = AppState.addEventListener("change", (st) => st === "active" && refresh());
     return () => {
@@ -75,7 +92,9 @@ export function TvServerProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const start = useCallback(async () => {
-    if (!nativeModule) return;
+    if (!nativeModule || startingRef.current) return;
+    startingRef.current = true;
+    userStopped.current = false;
     setBusy("start");
     setActionError(null);
     try {
@@ -83,12 +102,15 @@ export function TvServerProvider({ children }: { children: React.ReactNode }) {
     } catch (e: any) {
       setActionError(e?.message ?? "Sunucu başlatılamadı");
     } finally {
+      startingRef.current = false;
       setBusy(null);
     }
   }, [settings.tvPort, settings.tvIp]);
+  startRef.current = start;
 
   const stop = useCallback(async () => {
     if (!nativeModule) return;
+    userStopped.current = true;
     setBusy("stop");
     setActionError(null);
     try {

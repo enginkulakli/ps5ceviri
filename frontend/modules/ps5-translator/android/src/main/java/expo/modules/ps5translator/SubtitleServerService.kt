@@ -9,8 +9,10 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
+import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
@@ -20,16 +22,19 @@ import android.os.PowerManager
 import expo.modules.ps5translator.core.ServerSnapshot
 
 /**
- * Foreground service (type connectedDevice) that keeps the TV WebSocket server alive while the
- * app is in the background or the screen is off. Shows a persistent notification with a Stop action.
- * Network work runs on its own HandlerThread, never on the main thread.
+ * Foreground service (type connectedDevice) that keeps the TV WebSocket server and LAN discovery
+ * alive while the app is in the background or the screen is off, and self-heals on Wi-Fi/DHCP IP
+ * changes or device restarts.
  */
 class SubtitleServerService : Service() {
   companion object {
     const val ACTION_START = "expo.modules.ps5translator.START"
     const val ACTION_STOP = "expo.modules.ps5translator.STOP"
+    const val ACTION_CHECK_HEALTH = "expo.modules.ps5translator.CHECK_HEALTH"
     private const val CHANNEL_ID = "tv_subtitle_server"
     private const val NOTIF_ID = 8787
+    private const val NETWORK_DEBOUNCE_MS = 350L
+    private const val RETRY_DELAY_MS = 3000L
 
     fun start(context: Context) {
       val i = Intent(context, SubtitleServerService::class.java).setAction(ACTION_START)
@@ -38,7 +43,19 @@ class SubtitleServerService : Service() {
 
     fun stop(context: Context) {
       val i = Intent(context, SubtitleServerService::class.java).setAction(ACTION_STOP)
-      context.startService(i)
+      runCatching { context.startService(i) }
+    }
+
+    fun checkHealth(context: Context) {
+      if (!ServerController.core.isRunning() && !ServerPrefs(context).shouldRun) return
+      val i = Intent(context, SubtitleServerService::class.java).setAction(ACTION_CHECK_HEALTH)
+      runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !ServerController.core.isRunning()) {
+          context.startForegroundService(i)
+        } else {
+          context.startService(i)
+        }
+      }
     }
   }
 
@@ -46,14 +63,21 @@ class SubtitleServerService : Service() {
   private lateinit var handler: Handler
   private var wifiLock: WifiManager.WifiLock? = null
   private var wakeLock: PowerManager.WakeLock? = null
-  private var networkCallback: ConnectivityManager.NetworkCallback? = null
+  private var defaultNetworkCallback: ConnectivityManager.NetworkCallback? = null
+  private var lanNetworkCallback: ConnectivityManager.NetworkCallback? = null
   private val snapshotListener: (ServerSnapshot) -> Unit = { snap -> updateNotification(snap) }
   private var lastNotifKey = ""
+  @Volatile private var pendingLostMessage: String? = null
+  private var discoveryRetryCount = 0
+
+  private val networkRefreshRunnable = Runnable { performNetworkRefresh() }
+  private val recoveryRetryRunnable = Runnable { performRecoveryRetry() }
 
   override fun onBind(intent: Intent?): IBinder? = null
 
   override fun onCreate() {
     super.onCreate()
+    ServerController.attachContext(this)
     worker = HandlerThread("tv-ws-service").also { it.start() }
     handler = Handler(worker.looper)
     createChannel()
@@ -67,6 +91,8 @@ class SubtitleServerService : Service() {
     when (intent?.action) {
       ACTION_STOP -> {
         prefs.shouldRun = false
+        handler.removeCallbacks(networkRefreshRunnable)
+        handler.removeCallbacks(recoveryRetryRunnable)
         handler.post {
           ServerController.stopDiscovery()
           ServerController.core.stop()
@@ -74,44 +100,89 @@ class SubtitleServerService : Service() {
         }
         return START_NOT_STICKY
       }
+      ACTION_CHECK_HEALTH -> {
+        if (!prefs.shouldRun && !ServerController.core.isRunning()) {
+          stopSelfSafely()
+          return START_NOT_STICKY
+        }
+        acquireLocks()
+        registerNetworkCallbacks()
+        scheduleNetworkRefresh(null)
+        return START_STICKY
+      }
       else -> {
         // ACTION_START, or null intent when the system restarts a sticky service
-        if (intent == null && !prefs.shouldRun) {
-          stopSelfSafely(); return START_NOT_STICKY
+        val isAutomaticRestart = intent == null
+        if (isAutomaticRestart && !prefs.shouldRun) {
+          stopSelfSafely()
+          return START_NOT_STICKY
         }
         prefs.shouldRun = true
         acquireLocks()
-        registerNetworkCallback()
+        registerNetworkCallbacks()
         handler.post {
-          ServerController.localIp = NetworkUtils.localIpv4(this)
-          ServerController.wifiConnected = NetworkUtils.isOnWifi(this)
-          if (!ServerController.wifiConnected) ServerController.core.recordError("Wi-Fi bağlı değil. TV aynı Wi-Fi ağında olmalı.")
-          val err = ServerController.core.start(prefs.port, prefs.allowedIp)
-          if (err == null) ServerController.startDiscovery(this, prefs.port)
-          else {
-            prefs.shouldRun = false
-            ServerController.stopDiscovery()
-          }
-          ServerController.notifyChanged()
+          ensureRunningOnWorker(prefs, isAutomaticRestart)
         }
       }
     }
     return START_STICKY
   }
 
+  private fun ensureRunningOnWorker(prefs: ServerPrefs, isAutomaticRestart: Boolean) {
+    val newIp = NetworkUtils.localIpv4(this)
+    val wifi = NetworkUtils.isOnWifi(this)
+    ServerController.localIp = newIp
+    ServerController.wifiConnected = wifi
+    if (!wifi) {
+      ServerController.core.recordError("Wi-Fi bağlı değil. TV aynı Wi-Fi ağında olmalı.")
+    }
+    val snap = ServerController.core.snapshot()
+    if (snap.running && snap.port == prefs.port) {
+      ServerController.core.setAllowedIp(prefs.allowedIp)
+      if (!ServerController.ensureDiscoveryHealthy(this, prefs.port)) {
+        scheduleRecoveryRetry()
+      } else {
+        discoveryRetryCount = 0
+      }
+      if (wifi && prefs.allowedIp != null && snap.clients.isEmpty()) {
+        ServerController.refreshKnownTvIpAsync(this)
+      }
+      ServerController.notifyChanged()
+      return
+    }
+    val err = ServerController.core.start(prefs.port, prefs.allowedIp)
+    if (err == null) {
+      val discoveryOk = ServerController.startDiscovery(this, prefs.port)
+      if (!discoveryOk) scheduleRecoveryRetry() else discoveryRetryCount = 0
+      if (wifi && prefs.allowedIp != null) ServerController.refreshKnownTvIpAsync(this)
+    } else {
+      ServerController.stopDiscovery()
+      if (!isAutomaticRestart) {
+        prefs.shouldRun = false
+      } else {
+        scheduleRecoveryRetry()
+      }
+    }
+    ServerController.notifyChanged()
+  }
+
   private fun stopSelfSafely() {
+    handler.removeCallbacks(networkRefreshRunnable)
+    handler.removeCallbacks(recoveryRetryRunnable)
     releaseLocks()
-    unregisterNetworkCallback()
+    unregisterNetworkCallbacks()
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) stopForeground(STOP_FOREGROUND_REMOVE) else @Suppress("DEPRECATION") stopForeground(true)
     stopSelf()
   }
 
   override fun onDestroy() {
+    handler.removeCallbacks(networkRefreshRunnable)
+    handler.removeCallbacks(recoveryRetryRunnable)
     ServerController.removeListener(snapshotListener)
     ServerController.stopDiscovery()
     ServerController.core.stop()
     releaseLocks()
-    unregisterNetworkCallback()
+    unregisterNetworkCallbacks()
     worker.quitSafely()
     super.onDestroy()
   }
@@ -145,37 +216,124 @@ class SubtitleServerService : Service() {
   }
 
   // ---------- network changes ----------
-  private fun registerNetworkCallback() {
-    if (networkCallback != null) return
+  private fun registerNetworkCallbacks() {
     val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-    val cb = object : ConnectivityManager.NetworkCallback() {
-      override fun onAvailable(network: Network) = refreshNetwork(null)
-      override fun onLost(network: Network) = refreshNetwork("Wi-Fi bağlantısı koptu. Yeniden bağlanınca TV otomatik bağlanabilir.")
-      override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = refreshNetwork(null)
+    if (defaultNetworkCallback == null) {
+      val cb = createNetworkCallback()
+      try {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) cm.registerDefaultNetworkCallback(cb, handler)
+        else cm.registerDefaultNetworkCallback(cb)
+        defaultNetworkCallback = cb
+      } catch (_: Throwable) {}
     }
-    try {
-      cm.registerDefaultNetworkCallback(cb, handler)
-      networkCallback = cb
-    } catch (_: Throwable) {}
+    if (lanNetworkCallback == null) {
+      val lanRequest = NetworkRequest.Builder()
+        .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+        .addTransportType(NetworkCapabilities.TRANSPORT_ETHERNET)
+        .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        .build()
+      val cb = createNetworkCallback()
+      try {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) cm.registerNetworkCallback(lanRequest, cb, handler)
+        else cm.registerNetworkCallback(lanRequest, cb)
+        lanNetworkCallback = cb
+      } catch (_: Throwable) {}
+    }
   }
 
-  private fun refreshNetwork(lostMessage: String?) {
-    handler.postDelayed({
-      val oldIp = ServerController.localIp
-      ServerController.localIp = NetworkUtils.localIpv4(this)
-      ServerController.wifiConnected = NetworkUtils.isOnWifi(this)
-      if (lostMessage != null && !ServerController.wifiConnected) ServerController.core.recordError(lostMessage)
-      else if (oldIp != null && ServerController.localIp != null && oldIp != ServerController.localIp)
-        ServerController.core.recordError("Tablet IP adresi değişti: $oldIp → ${ServerController.localIp}. Eşleştirilmiş TV adresi yeniden bulur. Manuel bağlantıda TV’de yeni adresi kullanın.")
+  private fun createNetworkCallback() = object : ConnectivityManager.NetworkCallback() {
+    override fun onAvailable(network: Network) = scheduleNetworkRefresh(null)
+    override fun onLost(network: Network) = scheduleNetworkRefresh("Wi-Fi bağlantısı koptu. Yeniden bağlanınca TV otomatik bağlanabilir.")
+    override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = scheduleNetworkRefresh(null)
+    override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) = scheduleNetworkRefresh(null)
+  }
+
+  private fun scheduleNetworkRefresh(lostMessage: String?) {
+    if (lostMessage != null) pendingLostMessage = lostMessage
+    handler.removeCallbacks(networkRefreshRunnable)
+    handler.postDelayed(networkRefreshRunnable, NETWORK_DEBOUNCE_MS)
+  }
+
+  private fun performNetworkRefresh() {
+    val lostMessage = pendingLostMessage
+    pendingLostMessage = null
+    val prefs = ServerPrefs(this)
+    val oldIp = ServerController.localIp
+    val newIp = NetworkUtils.localIpv4(this)
+    val wifi = NetworkUtils.isOnWifi(this)
+    ServerController.localIp = newIp
+    ServerController.wifiConnected = wifi
+
+    if (!wifi) {
+      ServerController.core.disconnectClientsNotOn(null)
+      if (lostMessage != null) ServerController.core.recordError(lostMessage)
       ServerController.notifyChanged()
-    }, 300)
+      return
+    }
+
+    val ipChanged = oldIp != null && newIp != null && oldIp != newIp
+    if (ipChanged) {
+      ServerController.core.disconnectClientsNotOn(newIp)
+      ServerController.core.recordError(
+        "Tablet IP adresi değişti: $oldIp → $newIp. Eşleştirilmiş TV adresi yeniden bulur. Manuel bağlantıda TV’de yeni adresi kullanın.",
+      )
+    }
+
+    if (prefs.shouldRun) {
+      if (!ServerController.core.isRunning()) {
+        val err = ServerController.core.start(prefs.port, prefs.allowedIp)
+        if (err == null) {
+          if (!ServerController.startDiscovery(this, prefs.port)) scheduleRecoveryRetry()
+          else discoveryRetryCount = 0
+        } else {
+          scheduleRecoveryRetry()
+        }
+      } else {
+        if (!ServerController.ensureDiscoveryHealthy(this, prefs.port)) {
+          scheduleRecoveryRetry()
+        } else {
+          discoveryRetryCount = 0
+        }
+      }
+      if (prefs.allowedIp != null && (ipChanged || ServerController.core.clientCount() == 0)) {
+        ServerController.refreshKnownTvIpAsync(this)
+      }
+    }
+    ServerController.notifyChanged()
   }
 
-  private fun unregisterNetworkCallback() {
-    val cb = networkCallback ?: return
+  private fun scheduleRecoveryRetry() {
+    if (discoveryRetryCount >= 5) return
+    discoveryRetryCount++
+    handler.removeCallbacks(recoveryRetryRunnable)
+    handler.postDelayed(recoveryRetryRunnable, RETRY_DELAY_MS * discoveryRetryCount)
+  }
+
+  private fun performRecoveryRetry() {
+    val prefs = ServerPrefs(this)
+    if (!prefs.shouldRun) return
+    if (!ServerController.core.isRunning()) {
+      val err = ServerController.core.start(prefs.port, prefs.allowedIp)
+      if (err != null) {
+        scheduleRecoveryRetry()
+        ServerController.notifyChanged()
+        return
+      }
+    }
+    if (!ServerController.ensureDiscoveryHealthy(this, prefs.port)) {
+      scheduleRecoveryRetry()
+    } else {
+      discoveryRetryCount = 0
+    }
+    ServerController.notifyChanged()
+  }
+
+  private fun unregisterNetworkCallbacks() {
     val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-    try { cm.unregisterNetworkCallback(cb) } catch (_: Throwable) {}
-    networkCallback = null
+    defaultNetworkCallback?.let { runCatching { cm.unregisterNetworkCallback(it) } }
+    defaultNetworkCallback = null
+    lanNetworkCallback?.let { runCatching { cm.unregisterNetworkCallback(it) } }
+    lanNetworkCallback = null
   }
 
   // ---------- notification ----------

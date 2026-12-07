@@ -2,7 +2,7 @@
   "expo": {
     "name": "PS5 Çevirmen",
     "slug": "frontend",
-    "version": "4.0.1",
+    "version": "4.0.2",
     "orientation": "default",
     "icon": "./assets/images/icon.png",
     "scheme": "frontend",
@@ -12,7 +12,7 @@
       "bundleIdentifier": "com.emergent.psaltyazicevirmen.g218pl"
     },
     "android": {
-      "versionCode": 10,
+      "versionCode": 11,
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/adaptive-icon.png",
         "backgroundColor": "#000000"

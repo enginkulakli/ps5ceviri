@@ -46,6 +46,8 @@ class SubtitleServerCore(
   private val onChange: (ServerSnapshot) -> Unit,
   private val clock: () -> Long = { System.currentTimeMillis() },
   private val authenticatedPeer: (String) -> Boolean = { false },
+  private val onClientConnected: (String) -> Unit = {},
+  private val onClientRejected: (String) -> Unit = {},
 ) {
   private val lock = Any()
   private var server: Inner? = null
@@ -92,9 +94,47 @@ class SubtitleServerCore(
     emit()
   }
 
+  fun clearError() {
+    val changed = synchronized(lock) {
+      if (lastError != null) {
+        lastError = null
+        true
+      } else false
+    }
+    if (changed) emit()
+  }
+
   fun setAllowedIp(ip: String?) {
-    allowedIp = ip?.trim()?.takeIf { it.isNotEmpty() }
+    val trimmed = ip?.trim()?.takeIf { it.isNotEmpty() }
+    allowedIp = trimmed?.let { LanAddress.normalizeIpv4String(it) ?: it }
     emit()
+  }
+
+  /**
+   * Closes sockets bound to a previous local interface IP after a DHCP/Wi-Fi IP change so dead TCP
+   * connections do not linger as connected clients and the TV starts rediscovery immediately.
+   */
+  fun disconnectClientsNotOn(newLocalIp: String?): Int {
+    val normalized = LanAddress.normalizeIpv4String(newLocalIp)
+    val stale = synchronized(lock) {
+      if (!running || clients.isEmpty()) return 0
+      clients.keys.filter { conn ->
+        if (normalized == null) true
+        else {
+          val bound = try { LanAddress.normalizeIpv4(conn.localSocketAddress?.address) } catch (_: Throwable) { null }
+          bound != null && bound != "0.0.0.0" && bound != normalized
+        }
+      }.also { dropped ->
+        dropped.forEach {
+          clients.remove(it)
+          version2Clients.remove(it)
+          overlayClients.remove(it)
+        }
+      }
+    }
+    stale.forEach { try { it.close(1001, "network changed") } catch (_: Throwable) {} }
+    if (stale.isNotEmpty()) emit()
+    return stale.size
   }
 
   /** Starts (or restarts) the server. Blocks up to [timeoutMs] for bind success; returns error text or null. */
@@ -242,7 +282,7 @@ class SubtitleServerCore(
   }
 
   private fun addr(c: WebSocket): String =
-    try { c.remoteSocketAddress?.address?.hostAddress ?: "?" } catch (_: Throwable) { "?" }
+    try { LanAddress.normalizeIpv4(c.remoteSocketAddress?.address) ?: c.remoteSocketAddress?.address?.hostAddress ?: "?" } catch (_: Throwable) { "?" }
 
   private inner class Inner(
     port: Int,
@@ -268,6 +308,7 @@ class SubtitleServerCore(
         synchronized(lock) { rejectedCount++ }
         recordError("İzin verilmeyen cihaz reddedildi: $ip")
         conn.close(1008, "not allowed")
+        runCatching { onClientRejected(ip) }
         return
       }
       val stale: List<WebSocket>
@@ -283,6 +324,7 @@ class SubtitleServerCore(
           overlayClients.remove(it)
         }
         clients[conn] = ClientInfo(ip, clock())
+        lastError = null
         val replay = lastSentText
         val remaining = remainingMs()
         if (!replay.isNullOrEmpty() && remaining > 0) {
@@ -290,6 +332,7 @@ class SubtitleServerCore(
         }
       }
       stale.forEach { try { it.close(1000, "replaced by new connection") } catch (_: Throwable) {} }
+      runCatching { onClientConnected(ip) }
       emit()
     }
 
