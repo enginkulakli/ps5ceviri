@@ -31,6 +31,7 @@ internal object BackgroundTranslator {
   private val systemEpoch = AtomicLong(0L)
   @Volatile var enabled = false
   @Volatile var smartMode = false
+    private set
   @Volatile var status = "idle"
   @Volatile var lastEnglish = ""
   @Volatile var lastTurkish = ""
