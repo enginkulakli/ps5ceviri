@@ -246,6 +246,7 @@ fun checksV32Discovery() {
         val manualClient = TestWsClient("ws://127.0.0.1:$subtitlePort")
         check(manualClient.connectBlocking(3, TimeUnit.SECONDS))
         waitUntil { subtitleServer.clientCount() == 1 }
+        check(manualClient.awaitMessage().contains("Otomatik yeniden bağlantı başarılı"))
         subtitleServer.send("Manuel IP yedek testi", force = true)
         check(manualClient.awaitMessage().contains("Manuel IP yedek testi"))
         manualClient.closeBlocking()
