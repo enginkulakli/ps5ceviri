@@ -26,10 +26,15 @@ internal class TranslationAttempt {
   }
 }
 
-internal class TranslationAttempts {
+internal class TranslationAttempts(private var maxConcurrent: Int = 2) {
   private val running = LinkedHashMap<String, TranslationAttempt>()
-  val room get() = 2 - running.size
+  val limit get() = maxConcurrent
+  val room get() = (maxConcurrent - running.size).coerceAtLeast(0)
   val busy get() = running.isNotEmpty()
+
+  fun setLimit(newLimit: Int) {
+    maxConcurrent = newLimit.coerceIn(1, 6)
+  }
 
   operator fun contains(key: String) = key in running
 

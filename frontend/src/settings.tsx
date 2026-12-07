@@ -8,6 +8,7 @@ import { storage } from "@/src/utils/storage";
 export type Console = ConsoleRecord;
 
 export type TranslationMode = "subtitle" | "fullscreen" | "phone";
+export type TranslationSystem = "classic" | "smart";
 export type TranslationEngine = "offline" | "google_cloud" | "ai";
 export type GlossaryEntry = { source: string; target: string };
 
@@ -16,6 +17,7 @@ export type Settings = {
   targetLang: string;
   engine: TranslationEngine;
   mode: TranslationMode;
+  translationSystem: TranslationSystem;
   ocrRegion: OcrRegion;
   exclusions: OcrRegion[];
   confirmations: number;
@@ -44,6 +46,7 @@ export const DEFAULT_SETTINGS: Settings = {
   targetLang: "tr",
   engine: "offline",
   mode: "subtitle",
+  translationSystem: "classic",
   ocrRegion: DEFAULT_SUBTITLE_REGION,
   exclusions: [],
   confirmations: 2,
@@ -96,7 +99,8 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
             }).slice(0, 80) : [];
           const engine = saved.engine === "google_cloud" || saved.engine === "ai" ? saved.engine : "offline";
           const mode = saved.mode === "fullscreen" || saved.mode === "phone" ? saved.mode : "subtitle";
-          setSettings({ ...DEFAULT_SETTINGS, ...saved, engine, mode, glossary, clearDelayMs: migratedDelay });
+          const translationSystem: TranslationSystem = saved.translationSystem === "smart" ? "smart" : "classic";
+          setSettings({ ...DEFAULT_SETTINGS, ...saved, engine, mode, translationSystem, glossary, clearDelayMs: migratedDelay });
         } catch {}
       }
       setReady(true);

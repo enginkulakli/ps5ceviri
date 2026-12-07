@@ -24,13 +24,19 @@ export function RemotePlayProvider({ children }: { children: ReactNode }) {
   const [discoveryError, setDiscoveryError] = useState<string | null>(null);
   const discovery = useRef<Promise<void> | null>(null);
   const hasSavedConsoles = settings.consoles.some(console => console.registered);
-  const { mode, engine, ocrRegion, exclusions, ocrIntervalMs, clearDelayMs, minimumVisibleMs,
+  const { mode, translationSystem, sourceLang, targetLang, engine, ocrRegion, exclusions, ocrIntervalMs, clearDelayMs, minimumVisibleMs,
     sensitivity, confirmations, glossary, gameId, generalArchive, shareEngines, dailyCharacters, monthlyCharacters } = settings;
   const settingsJson = useMemo(() => JSON.stringify({
-    mode, engine, region: ocrRegion, exclusions, intervalMs: ocrIntervalMs, ttlMs: clearDelayMs,
+    mode, translationSystem, sourceLang, targetLang, engine, region: ocrRegion, exclusions, intervalMs: ocrIntervalMs, ttlMs: clearDelayMs,
     minimumMs: minimumVisibleMs, sensitivity, confirmations, glossary, gameId, generalArchive, shareEngines, dailyCharacters, monthlyCharacters,
-  }), [mode, engine, ocrRegion, exclusions, ocrIntervalMs, clearDelayMs, minimumVisibleMs, sensitivity, confirmations, glossary, gameId, generalArchive, shareEngines, dailyCharacters, monthlyCharacters]);
+  }), [mode, translationSystem, sourceLang, targetLang, engine, ocrRegion, exclusions, ocrIntervalMs, clearDelayMs, minimumVisibleMs, sensitivity, confirmations, glossary, gameId, generalArchive, shareEngines, dailyCharacters, monthlyCharacters]);
   const active = status?.active;
+
+  useEffect(() => {
+    if (ready && hasNative("setTranslationSystem")) {
+      void nativeModule!.setTranslationSystem(translationSystem).catch(() => {});
+    }
+  }, [ready, translationSystem]);
 
   useEffect(() => {
     if (ready && active && hasNative("updateTranslation")) void nativeModule!.updateTranslation(settingsJson).catch((cause) => setError(cause instanceof Error ? cause.message : String(cause)));

@@ -5,6 +5,7 @@ import expo.modules.ps5translator.core.GlossaryEntry
 import org.json.JSONObject
 
 internal enum class TranslationMode { SUBTITLE, FULLSCREEN, PHONE }
+internal enum class TranslationSystem { CLASSIC, SMART }
 
 internal data class TranslationOptions(
   val mode: TranslationMode,
@@ -19,6 +20,9 @@ internal data class TranslationOptions(
   val glossary: List<GlossaryEntry>,
   val archive: ArchivePolicy,
   val cloudLimits: CloudLimits,
+  val system: TranslationSystem = TranslationSystem.CLASSIC,
+  val sourceLang: String = "en",
+  val targetLang: String = "tr",
 ) {
   companion object {
     fun parse(json: String): TranslationOptions {
@@ -27,6 +31,13 @@ internal data class TranslationOptions(
       val area = doc.optJSONObject("region")?.rect() ?: FrameRect(0.0, .72, 1.0, .28)
       val exclusions = doc.optJSONArray("exclusions")
       val glossary = doc.optJSONArray("glossary")
+      val system = if (doc.optString("translationSystem") == "smart") {
+        TranslationSystem.SMART
+      } else {
+        TranslationSystem.CLASSIC
+      }
+      val sourceLang = doc.optString("sourceLang", "en").trim().lowercase().takeIf { it.matches(Regex("[a-z]{2,5}")) } ?: "en"
+      val targetLang = doc.optString("targetLang", "tr").trim().lowercase().takeIf { it.matches(Regex("[a-z]{2,5}")) } ?: "tr"
       return TranslationOptions(
         when (doc.optString("mode")) {
           "phone" -> TranslationMode.PHONE
@@ -51,6 +62,9 @@ internal data class TranslationOptions(
           doc.optBoolean("generalArchive", true), doc.optBoolean("shareEngines", false)),
         CloudLimits(doc.optInt("dailyCharacters", 10000).coerceIn(0, 10000000),
           doc.optInt("monthlyCharacters", 100000).coerceIn(0, 100000000)),
+        system,
+        sourceLang,
+        targetLang,
       )
     }
 

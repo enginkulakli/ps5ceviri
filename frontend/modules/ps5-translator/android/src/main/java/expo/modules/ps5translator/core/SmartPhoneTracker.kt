@@ -1,0 +1,331 @@
+package expo.modules.ps5translator.core
+
+import kotlin.math.abs
+
+/**
+ * Smart Phone Screen block tracker — first priority of v4.1.0.
+ *
+ * Works for BOTH Remote Play Phone Mode (TV overlay) and on-device screen capture (MediaProjection).
+ * Guarantees:
+ *  - Independent block tracking by semantic content + screen position (tolerating OCR jitter & box drift).
+ *  - Zero re-translation for unchanged blocks or blocks scrolled back into view (served from cache).
+ *  - Micro-jitter dead-zone so stationary boxes never vibrate or disappear/reappear.
+ *  - Self-OCR feedback loop prevention so displayed translated overlays are never re-OCR'd & re-translated.
+ *  - Generation-tagged delayed translation responses so late replies never corrupt updated/scrolled blocks.
+ */
+internal class SmartPhoneTracker(
+  private val maxMessages: Int = 24,
+  private val maxMissedScans: Int = 2,
+  private val missGraceMs: Long = 1600L,
+) {
+  data class Block(
+    val id: Long,
+    val source: String,
+    val canonicalKey: String,
+    val rect: FrameRect,
+    val verifiedAt: Long,
+    val generation: Long,
+    val translated: String? = null,
+    val missed: Int = 0,
+    val snapshot: PhoneSignature? = null,
+  )
+
+  private data class Match(val index: Int, val old: Block, val score: Double)
+
+  private var reference: PhoneSignature? = null
+  private var previousProbe: PhoneSignature? = null
+  private var lastFullAt = Long.MIN_VALUE
+  private var unreliableSince: Long? = null
+  private var nextId = 0L
+  private var nextGeneration = 0L
+  private var blocks = emptyList<Block>()
+
+  fun visible(): List<Block> = blocks
+
+  /**
+   * Smart frame probe for Remote Play Phone mode. Uses soft pixel similarity (`regionSimilar`)
+   * so H.264 noise and subtle UI glows never trigger unnecessary full-frame OCR.
+   */
+  fun inspect(current: PhoneSignature, now: Long): PhoneScreen.Scan? {
+    val probe = previousProbe
+    previousProbe = current
+    val before = reference
+    if (before == null || !current.compatible(before)) return PhoneScreen.Scan(current, emptyList())
+    val dirty = current.changes(before)
+    if (dirty.isEmpty()) {
+      unreliableSince = null
+      blocks = blocks.map { it.copy(verifiedAt = now, missed = 0) }
+      return null
+    }
+    val moving = if (probe == null) dirty else current.changes(probe)
+    val settled = dirty - moving
+    var movedMessages = 0
+    blocks = blocks.map { block ->
+      val sameAppearance = block.snapshot != null && current.regionSimilar(block.snapshot, block.rect)
+      if (sameAppearance) block.copy(verifiedAt = now, missed = 0)
+      else {
+        movedMessages++
+        block
+      }
+    }
+    val unstable = dirty.size >= 34 && moving.size >= 34 && (blocks.isEmpty() || movedMessages > 0)
+    unreliableSince = if (unstable) unreliableSince ?: now else null
+    val fullAllowed = lastFullAt == Long.MIN_VALUE || now - lastFullAt >= PhoneScreen.FULL_SCAN_SPACING_MS
+    if (fullAllowed && unreliableSince?.let { now - it >= PhoneScreen.FULL_SCAN_SPACING_MS } == true) {
+      return PhoneScreen.Scan(current, emptyList())
+    }
+    if (settled.isEmpty()) return null
+    val regions = mutableListOf<FrameRect>()
+    for (tile in settled) {
+      var region = PhoneSignature.tileBounds(tile).expandSmart(.047, .019)
+      for (block in blocks) {
+        if (region.intersectsSmart(block.rect)) region = region.union(block.rect.expandSmart(.016, .012))
+      }
+      while (true) {
+        val other = regions.firstOrNull(region::intersectsSmart) ?: break
+        region = region.union(other)
+        regions.remove(other)
+      }
+      regions.add(region)
+    }
+    val full = settled.size >= 34 || regions.size > 3 || regions.sumOf { it.w * it.h } > .46
+    return if (!full) PhoneScreen.Scan(current, regions)
+    else if (fullAllowed) PhoneScreen.Scan(current, emptyList())
+    else null
+  }
+
+  /**
+   * Filters out OCR detections that are actually echoes of our own currently displayed translated
+   * overlay text (prevents infinite OCR -> translate -> overlay -> OCR feedback loops).
+   */
+  fun isSelfOverlayEcho(detection: DetectedText, activeOverlays: List<Pair<String, FrameRect>>): Boolean {
+    if (activeOverlays.isEmpty()) return false
+    val incomingCanon = SmartTextMatcher.canonicalKey(detection.text)
+    if (incomingCanon.isEmpty()) return false
+    for ((overlayText, overlayRect) in activeOverlays) {
+      val overlayCanon = SmartTextMatcher.canonicalKey(overlayText)
+      if (overlayCanon.isEmpty()) continue
+      val samePosition = detection.rect.overlap(overlayRect) > 0.28 || detection.rect.distance(overlayRect) < 0.06
+      val sameText = incomingCanon == overlayCanon || SmartTextMatcher.areEquivalent(overlayText, detection.text)
+      if (sameText && (samePosition || incomingCanon.length >= 10)) return true
+      // Also guard when OCR reads a partial slice of a long translated overlay right inside its rect.
+      if (samePosition && incomingCanon.length >= 6 &&
+        (overlayCanon.contains(incomingCanon) || incomingCanon.contains(overlayCanon))
+      ) {
+        return true
+      }
+    }
+    return false
+  }
+
+  /**
+   * Observes OCR detections for either a Remote Play `PhoneScreen.Scan` (`scan != null`)
+   * or a full on-device screen capture (`scan == null`).
+   */
+  fun observe(
+    scan: PhoneScreen.Scan?,
+    detections: List<DetectedText>,
+    now: Long,
+    cacheLookup: (String) -> String? = { null },
+    activeOverlays: List<Pair<String, FrameRect>> = emptyList(),
+  ) {
+    val overlaysForEchoGuard = if (activeOverlays.isNotEmpty()) {
+      activeOverlays
+    } else {
+      blocks.mapNotNull { b -> b.translated?.let { it to b.rect } }
+    }
+    val filteredDetections = detections
+      .mapNotNull { det ->
+        val clean = SmartTextMatcher.normalizeDisplay(det.text)
+        if (clean.length < 2 || !clean.any(Char::isLetter)) null
+        else det.copy(text = clean)
+      }
+      .filterNot { det -> isSelfOverlayEcho(det, overlaysForEchoGuard) }
+
+    // Deduplicate overlapping equivalent detections within the same OCR frame.
+    val deduped = mutableListOf<DetectedText>()
+    for (det in filteredDetections) {
+      val dupIdx = deduped.indexOfFirst { existing ->
+        existing.rect.overlap(det.rect) > 0.50 && SmartTextMatcher.areEquivalent(existing.text, det.text)
+      }
+      if (dupIdx < 0) deduped.add(det)
+      else if (det.text.length > deduped[dupIdx].text.length) deduped[dupIdx] = det
+    }
+    val incoming = deduped.take(maxMessages)
+
+    val (unaffected, reconsider) = if (scan == null || scan.full) {
+      emptyList<Block>() to blocks
+    } else {
+      blocks.partition { !scan.covers(it.rect) }
+    }
+
+    val remaining = reconsider.toMutableSet()
+    val matchedByContent = HashMap<Int, Block>()
+
+    // Pass 1: Match by semantic equivalence (tolerates OCR jitter, small drift, AND vertical scroll).
+    incoming.flatMapIndexed { index, det ->
+      reconsider.mapNotNull { old ->
+        if (!SmartTextMatcher.areEquivalent(old.source, det.text)) return@mapNotNull null
+        val distance = old.rect.distance(det.rect)
+        val sameLane = abs(old.rect.cx - det.rect.cx) <= maxOf(.065, minOf(old.rect.w, det.rect.w) * .40)
+        val verticalScroll = sameLane && abs(old.rect.cy - det.rect.cy) <= 0.42
+        val exactCanon = old.canonicalKey == SmartTextMatcher.canonicalKey(det.text)
+        if (distance < 0.18 || verticalScroll || (exactCanon && distance < 0.35)) {
+          Match(index, old, distance + if (exactCanon) 0.0 else 0.08)
+        } else null
+      }
+    }.sortedBy { it.score }.forEach { match ->
+      if (match.index !in matchedByContent && remaining.remove(match.old)) {
+        matchedByContent[match.index] = match.old
+      }
+    }
+
+    // Pass 2: In-place content change at the exact same screen location keeps stable slot ID,
+    // bumps generation (invalidating delayed translations for old text), and looks up cache first.
+    val matchedInPlace = HashMap<Int, Block>()
+    incoming.forEachIndexed { index, det ->
+      if (index in matchedByContent) return@forEachIndexed
+      val sameSlot = remaining
+        .filter { old -> old.rect.overlap(det.rect) > 0.55 && old.rect.distance(det.rect) < 0.055 }
+        .minByOrNull { old -> old.rect.distance(det.rect) }
+      if (sameSlot != null && remaining.remove(sameSlot)) {
+        matchedInPlace[index] = sameSlot
+      }
+    }
+
+    val next = unaffected.toMutableList()
+    for ((index, det) in incoming.withIndex()) {
+      if (next.size >= maxMessages) break
+      val canon = SmartTextMatcher.canonicalKey(det.text)
+      val contentMatch = matchedByContent[index]
+      if (contentMatch != null) {
+        val smoothedRect = smoothRect(contentMatch.rect, det.rect)
+        val cachedOrExisting = contentMatch.translated ?: cacheLookup(det.text)
+        next.add(
+          contentMatch.copy(
+            rect = smoothedRect,
+            verifiedAt = now,
+            missed = 0,
+            translated = cachedOrExisting,
+            snapshot = scan?.image ?: contentMatch.snapshot,
+          ),
+        )
+        continue
+      }
+
+      val inPlace = matchedInPlace[index]
+      val cached = cacheLookup(det.text)
+      if (inPlace != null) {
+        next.add(
+          Block(
+            id = inPlace.id,
+            source = det.text,
+            canonicalKey = canon,
+            rect = det.rect,
+            verifiedAt = now,
+            generation = ++nextGeneration,
+            translated = cached,
+            missed = 0,
+            snapshot = scan?.image,
+          ),
+        )
+      } else {
+        next.add(
+          Block(
+            id = ++nextId,
+            source = det.text,
+            canonicalKey = canon,
+            rect = det.rect,
+            verifiedAt = now,
+            generation = ++nextGeneration,
+            translated = cached,
+            missed = 0,
+            snapshot = scan?.image,
+          ),
+        )
+      }
+    }
+
+    // Pass 3: Keep unmatched blocks briefly during transient OCR misses if region looks intact
+    // and nothing overwrote their spot; otherwise remove them promptly.
+    for (old in remaining) {
+      if (next.size >= maxMessages) break
+      val overwritten = incoming.any { it.rect.overlap(old.rect) > 0.45 }
+      if (overwritten) continue
+      val samePixels = scan != null && old.snapshot != null && scan.image.regionSimilar(old.snapshot, old.rect)
+      if (samePixels) {
+        next.add(old.copy(verifiedAt = now, missed = 0))
+      } else if (old.missed + 1 < maxMissedScans && now - old.verifiedAt < missGraceMs) {
+        next.add(old.copy(missed = old.missed + 1))
+      }
+    }
+
+    blocks = next.sortedBy { it.id }
+    if (scan != null) {
+      reference = if (scan.full) scan.image else reference?.patch(scan.image, scan.regions) ?: scan.image
+      if (scan.full) {
+        lastFullAt = now
+        unreliableSince = null
+      }
+    }
+  }
+
+  /** Applies cached translations to any untranslated visible block. */
+  fun applyCachedTranslations(lookup: (String) -> String?) {
+    blocks = blocks.map { block ->
+      if (block.translated == null) block.copy(translated = lookup(block.source)) else block
+    }
+  }
+
+  /**
+   * Safe asynchronous translation delivery: only updates blocks matching BOTH `blockId` + `generation`
+   * OR equivalent canonical key when untranslated, preventing delayed responses from landing in wrong boxes.
+   */
+  fun applyDelayedTranslation(blockId: Long, generation: Long, source: String, translated: String): Boolean {
+    var applied = false
+    blocks = blocks.map { block ->
+      val exactTarget = block.id == blockId && block.generation == generation
+      val equivalentUntranslated = block.translated == null && SmartTextMatcher.areEquivalent(block.source, source)
+      if (exactTarget || equivalentUntranslated) {
+        applied = true
+        block.copy(translated = translated)
+      } else block
+    }
+    return applied
+  }
+
+  fun clearTranslations() {
+    blocks = blocks.map { it.copy(translated = null, generation = ++nextGeneration) }
+  }
+
+  fun clear() {
+    blocks = emptyList()
+    reference = null
+    previousProbe = null
+    lastFullAt = Long.MIN_VALUE
+    unreliableSince = null
+    nextGeneration++
+  }
+
+  /**
+   * Dead-zone box stabilization: tiny OCR box size/position trembles (< 1.2%) are absorbed completely
+   * so boxes stay rock-steady; real scrolling or layout shifts track immediately.
+   */
+  private fun smoothRect(old: FrameRect, incoming: FrameRect): FrameRect {
+    val dx = abs(old.x - incoming.x)
+    val dy = abs(old.y - incoming.y)
+    val dw = abs(old.w - incoming.w)
+    val dh = abs(old.h - incoming.h)
+    if (dx < 0.012 && dy < 0.012 && dw < 0.014 && dh < 0.012) return old
+    return old.follow(incoming)
+  }
+}
+
+private fun FrameRect.expandSmart(xPad: Double, yPad: Double): FrameRect {
+  val left = (x - xPad).coerceAtLeast(0.0)
+  val top = (y - yPad).coerceAtLeast(0.0)
+  return FrameRect(left, top, (right + xPad).coerceAtMost(1.0) - left, (bottom + yPad).coerceAtMost(1.0) - top)
+}
+
+private fun FrameRect.intersectsSmart(other: FrameRect) =
+  x < other.right && right > other.x && y < other.bottom && bottom > other.y

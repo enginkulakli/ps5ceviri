@@ -47,6 +47,29 @@ internal class PhoneSignature private constructor(
     return hash
   }
 
+  /** Soft pixel similarity used by Smart Phone mode to ignore compression/glow jitter. */
+  fun regionSimilar(other: PhoneSignature, rect: FrameRect): Boolean {
+    if (!compatible(other)) return false
+    val left = (rect.x * COLS).toInt().coerceIn(0, COLS - 1)
+    val right = (rect.right * COLS).toInt().coerceIn(left, COLS - 1)
+    val top = (rect.y * ROWS).toInt().coerceIn(0, ROWS - 1)
+    val bottom = (rect.bottom * ROWS).toInt().coerceIn(top, ROWS - 1)
+    var count = 0
+    var changed = 0
+    var diffSum = 0
+    for (y in top..bottom) {
+      val rowOffset = y * COLS
+      for (x in left..right) {
+        val d = abs(samples[rowOffset + x] - other.samples[rowOffset + x])
+        diffSum += d
+        if (d >= 18) changed++
+        count++
+      }
+    }
+    if (count == 0) return true
+    return (diffSum / count) <= 10 && changed * 100 <= count * 16
+  }
+
   companion object {
     private const val TILE_COLS = 12
     private const val TILE_ROWS = 9

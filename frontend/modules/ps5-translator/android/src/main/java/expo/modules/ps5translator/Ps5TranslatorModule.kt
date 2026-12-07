@@ -113,6 +113,10 @@ class Ps5TranslatorModule : Module() {
       BackgroundTranslator.stop(context.applicationContext)
     }
 
+    AsyncFunction("setTranslationSystem") { system: String ->
+      BackgroundTranslator.setSmartMode(system == "smart")
+    }
+
     AsyncFunction("getBackgroundTranslationStatus") {
       Bundle().apply {
         putBoolean("enabled", BackgroundTranslator.enabled)

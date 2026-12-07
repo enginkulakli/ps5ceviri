@@ -19,6 +19,7 @@ internal object TranslationOverlay {
 
   private var root: FrameLayout? = null
   private var manager: WindowManager? = null
+  private var lastBlocks: List<Block> = emptyList()
 
   fun show(context: Context, text: String) {
     if (text.isBlank()) {
@@ -36,11 +37,14 @@ internal object TranslationOverlay {
     if (!Settings.canDrawOverlays(context)) throw IllegalStateException("Overlay permission required")
     val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     if (blocks.isEmpty()) {
+      lastBlocks = emptyList()
       root?.let { runCatching { (manager ?: wm).removeView(it) } }
       root = null
       manager = null
       return
     }
+    if (root != null && blocks == lastBlocks) return
+    lastBlocks = blocks.toList()
     val layer = root ?: FrameLayout(context).also { container ->
       val params = WindowManager.LayoutParams(
         WindowManager.LayoutParams.MATCH_PARENT,

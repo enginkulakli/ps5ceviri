@@ -16,6 +16,7 @@ on:
       - fix/v3.2.1-performance
       - feature/v3.2.2-translation-modes
       - fix/v4.0.2-auto-ip-discovery
+      - feature/v4.1.0-smart-translation
     paths:
       - 'frontend/**'
       - 'tests/native/**'

@@ -15,7 +15,7 @@ import { Button, Card, Chip, Notice, SectionTitle, StatusBadge, Stepper, ToggleR
 import { fonts, space } from "@/src/fonts";
 import { hasNative, nativeModule } from "@/src/native/bridge";
 import { usesNativeTabs } from "@/src/navigation";
-import { DEFAULT_SETTINGS, type TranslationEngine, useSettings } from "@/src/settings";
+import { DEFAULT_SETTINGS, type TranslationEngine, type TranslationSystem, useSettings } from "@/src/settings";
 import { makeStyles, useTheme } from "@/src/theme";
 import { useTvServer } from "@/src/tv/TvServerProvider";
 
@@ -30,6 +30,11 @@ const ENGINES: { id: TranslationEngine; label: string; detail: string }[] = [
   { id: "offline", label: "Cihaz üzerinde · ML Kit", detail: "İndirilen dil paketleriyle çevrimdışı çeviri." },
   { id: "google_cloud", label: "Google Cloud Translation", detail: "Kendi anahtarınızla Basic v2" },
   { id: "ai", label: "Yapay zekâ API çevirisi", detail: "API yapılandırılmadı" },
+];
+
+const SYSTEMS: { id: TranslationSystem; label: string; detail: string }[] = [
+  { id: "classic", label: "Klasik Çeviri", detail: "4.0.2 sürümündeki mevcut çeviri sistemi (varsayılan)." },
+  { id: "smart", label: "Akıllı Çeviri (Deneysel)", detail: "Metin benzerliği, bağımsız blok takibi ve gelişmiş önbellek ile gereksiz yeniden çevirileri azaltır." },
 ];
 
 const TARGET = [{ code: "tr", label: "Türkçe" }];
@@ -67,6 +72,21 @@ export default function SettingsScreen() {
         <Text style={styles.meta}>{s.mode === "subtitle" ? "Seçili altyazı alanı taranır." :
           s.mode === "phone" ? "Sabit mesajlar ekranda kalır. Görüntü değişince ilgili alanlar okunur." :
           "Tam kare düzenli olarak taranır."}</Text>
+      </Card>
+
+      <SectionTitle title="Çeviri Sistemi" />
+      <Card>
+        {SYSTEMS.map(({ id, label, detail }) => (
+          <Pressable key={id} testID={`translation-system-${id}`} onPress={() => update({ translationSystem: id })}
+            accessibilityRole="radio" accessibilityState={{ checked: s.translationSystem === id }}
+            style={[styles.option, s.translationSystem === id && styles.optionOn]}>
+            <Ionicons name={s.translationSystem === id ? "radio-button-on" : "radio-button-off"} size={20} color={colors.brandPrimary} />
+            <View style={{ flex: 1, gap: 4 }}>
+              <Text style={styles.optTitle}>{label}</Text>
+              <Text style={styles.meta}>{detail}</Text>
+            </View>
+          </Pressable>
+        ))}
       </Card>
 
       <SectionTitle title="Manuel test dili" />
