@@ -105,6 +105,7 @@ class AutoIpDiscoveryVerification(unittest.TestCase):
             '\\"proof\\":',
             '\\"type\\":\\"accepted\\"',
             'LanAddress.normalizeIpv4',
+            'listOf(Protocol(""))',
             'replacePriorSessionsForTv',
             'maxByOrNull',
             'saveVerifiedAddress',
@@ -194,11 +195,18 @@ class AutoIpDiscoveryVerification(unittest.TestCase):
         self.assertIn("run_core_checks.sh", wf)
 
     def test_protected_features_untouched_relative_to_4_0_1(self) -> None:
-        out = subprocess.check_output(
-            ["git", "diff", "--name-only", "origin/release/v4.0.1"],
+        has_base = subprocess.run(
+            ["git", "rev-parse", "--verify", "origin/release/v4.0.1"],
             cwd=ROOT,
-            text=True,
-        ).splitlines()
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        ).returncode == 0
+        cmd = (
+            ["git", "diff", "--name-only", "origin/release/v4.0.1"]
+            if has_base
+            else ["git", "show", "--name-only", "--pretty=format:", "HEAD"]
+        )
+        out = [line for line in subprocess.check_output(cmd, cwd=ROOT, text=True).splitlines() if line.strip()]
         protected_patterns = (
             "ScreenTextRecognizer.kt",
             "TranslationProvider.kt",

@@ -4,6 +4,7 @@ import org.java_websocket.WebSocket
 import org.java_websocket.drafts.Draft_6455
 import org.java_websocket.framing.CloseFrame
 import org.java_websocket.handshake.ClientHandshake
+import org.java_websocket.protocols.Protocol
 import org.java_websocket.server.WebSocketServer
 import java.net.InetSocketAddress
 import java.nio.ByteBuffer
@@ -243,7 +244,7 @@ internal class TvDiscoveryCore(
     port: Int,
     private val latch: CountDownLatch,
     private val onBindError: (String) -> Unit,
-  ) : WebSocketServer(InetSocketAddress(port), 2, listOf(Draft_6455(emptyList(), emptyList(), 1024))) {
+  ) : WebSocketServer(InetSocketAddress(port), 2, listOf(Draft_6455(emptyList(), listOf(Protocol("")), 1024))) {
 
     init {
       connectionLostTimeout = 20

@@ -11,6 +11,7 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.URI
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
@@ -129,7 +130,7 @@ fun checksV32Discovery() {
   var nowMs = 1_000L
   val subtitlePort = freePort()
   val discoveryPort = freePort()
-  val verifiedLog = mutableListOf<Pair<String, String>>()
+  val verifiedLog = CopyOnWriteArrayList<Pair<String, String>>()
   val discovery = TvDiscoveryCore(
     store = store,
     subtitlePort = subtitlePort,
@@ -181,7 +182,7 @@ fun checksV32Discovery() {
     staleClient.close()
 
     check(discovery.permits("127.0.0.1"))
-    check(verifiedLog.lastOrNull() == (tvId to "127.0.0.1"))
+    waitUntil { verifiedLog.lastOrNull() == (tvId to "127.0.0.1") }
     check(store.readVerifiedAddress(tvId) == "127.0.0.1")
 
     // 4b. Simulate >20s elapsed + full Android service restart with same persisted store
