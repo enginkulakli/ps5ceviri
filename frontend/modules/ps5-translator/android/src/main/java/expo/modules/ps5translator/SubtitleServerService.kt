@@ -66,6 +66,7 @@ class SubtitleServerService : Service() {
   private var defaultNetworkCallback: ConnectivityManager.NetworkCallback? = null
   private var lanNetworkCallback: ConnectivityManager.NetworkCallback? = null
   private val snapshotListener: (ServerSnapshot) -> Unit = { snap -> updateNotification(snap) }
+  private var lastLan: NetworkUtils.Lan? = null
   private var lastNotifKey = ""
   @Volatile private var pendingLostMessage: String? = null
   private var discoveryRetryCount = 0
@@ -129,8 +130,11 @@ class SubtitleServerService : Service() {
   }
 
   private fun ensureRunningOnWorker(prefs: ServerPrefs, isAutomaticRestart: Boolean) {
-    val newIp = NetworkUtils.localIpv4(this)
-    val wifi = NetworkUtils.isOnWifi(this)
+    val lan = NetworkUtils.lan(this)
+    if (lastLan != lan) ServerController.stopDiscovery()
+    lastLan = lan
+    val newIp = lan?.address?.hostAddress
+    val wifi = lan != null
     ServerController.localIp = newIp
     ServerController.wifiConnected = wifi
     if (!wifi) {
@@ -138,14 +142,10 @@ class SubtitleServerService : Service() {
     }
     val snap = ServerController.core.snapshot()
     if (snap.running && snap.port == prefs.port) {
-      ServerController.core.setAllowedIp(prefs.allowedIp)
       if (!ServerController.ensureDiscoveryHealthy(this, prefs.port)) {
         scheduleRecoveryRetry()
       } else {
         discoveryRetryCount = 0
-      }
-      if (wifi && prefs.allowedIp != null && snap.clients.isEmpty()) {
-        ServerController.refreshKnownTvIpAsync(this)
       }
       ServerController.notifyChanged()
       return
@@ -154,7 +154,6 @@ class SubtitleServerService : Service() {
     if (err == null) {
       val discoveryOk = ServerController.startDiscovery(this, prefs.port)
       if (!discoveryOk) scheduleRecoveryRetry() else discoveryRetryCount = 0
-      if (wifi && prefs.allowedIp != null) ServerController.refreshKnownTvIpAsync(this)
     } else {
       ServerController.stopDiscovery()
       if (!isAutomaticRestart) {
@@ -259,11 +258,18 @@ class SubtitleServerService : Service() {
     pendingLostMessage = null
     val prefs = ServerPrefs(this)
     val oldIp = ServerController.localIp
-    val newIp = NetworkUtils.localIpv4(this)
-    val wifi = NetworkUtils.isOnWifi(this)
+    val lan = NetworkUtils.lan(this)
+    val changed = lastLan != lan
+    lastLan = lan
+    val newIp = lan?.address?.hostAddress
+    val wifi = lan != null
     ServerController.localIp = newIp
     ServerController.wifiConnected = wifi
 
+    if (changed) {
+      ServerController.stopDiscovery()
+      ServerController.core.disconnectClientsNotOn(null)
+    }
     if (!wifi) {
       ServerController.core.disconnectClientsNotOn(null)
       if (lostMessage != null) ServerController.core.recordError(lostMessage)
@@ -294,9 +300,6 @@ class SubtitleServerService : Service() {
         } else {
           discoveryRetryCount = 0
         }
-      }
-      if (prefs.allowedIp != null && (ipChanged || ServerController.core.clientCount() == 0)) {
-        ServerController.refreshKnownTvIpAsync(this)
       }
     }
     ServerController.notifyChanged()

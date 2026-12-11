@@ -5,6 +5,7 @@ export type ConsoleRecord = {
   registered: boolean;
   identity?: string | null;
   pairingReference?: string;
+  manualAddress?: boolean;
 };
 
 export type ConsolePairing = { reference: string; identity: string | null; registered: boolean };
@@ -72,12 +73,14 @@ export function applyConsoleDiscovery(records: ConsoleRecords, found: Discovered
     const known = identity ? consoles.find(console => console.identity === identity) : undefined;
     const sighting = sightings.find(found => found.host === known?.host && found.state === "ready") ??
       sightings.find(found => found.state === "ready") ?? sightings.find(found => found.host === known?.host) ?? sightings[0];
+    // Advertisements may guide a connection but cannot move a credential-backed record.
+    if (known?.registered) continue;
     const atAddress = consoles.filter(console => console.host === sighting.host);
     if (!identity && atAddress.length) continue;
     const reference = identity ? "mac-" + identity : sighting.host;
     const paired = pairings.some(pairing => pairing.reference === reference && pairing.registered &&
       identity !== null && pairing.identity === identity);
-    const legacy = atAddress.find(console => !console.identity && console.registered);
+    const legacy = consoles.find(console => !console.identity && console.registered);
     // A legacy pairing contains no hardware ID. Let a successful session prove it.
     if (!known && legacy && !paired) continue;
     const unpaired = atAddress.find(console => !console.identity && !console.registered);
@@ -103,7 +106,19 @@ export function changeConsoleAddress(records: ConsoleRecords, id: string, addres
   const reference = current.registered || current.identity ? credentialSlot(current) : address;
   return {
     consoles: records.consoles.map(console => console.id === id
-      ? { ...current, host: address, pairingReference: reference } : console),
+      ? { ...current, host: address, pairingReference: reference, manualAddress: true } : console),
     selectedConsoleId: records.selectedConsoleId,
   };
+}
+
+
+export function confirmSessionAddress(current: ConsoleRecords, pairingReference: string, host: string,
+  consoleIdentity: string | null): ConsoleRecords | null {
+  if (!validConsoleAddress(host)) return null;
+  const selected = current.consoles.find(console => console.registered && credentialSlot(console) === pairingReference);
+  if (!selected || (selected.identity && consoleIdentity && selected.identity !== consoleIdentity)) return null;
+  if (!selected.manualAddress && selected.host === host && (!consoleIdentity || selected.identity === consoleIdentity)) return null;
+  const consoles = current.consoles.map(console => console.id === selected.id
+    ? { ...console, manualAddress: false, host, pairingReference, identity: consoleIdentity ?? console.identity } : console);
+  return mergeByConsoleIdentity({ consoles, selectedConsoleId: current.selectedConsoleId });
 }

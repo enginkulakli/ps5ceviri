@@ -64,13 +64,6 @@ internal class TvDiscoveryCore(
   @Volatile private var started = false
   @Volatile private var stopped = false
 
-  init {
-    for (id in store.pairedIds()) {
-      val savedIp = LanAddress.normalizeIpv4String(store.readVerifiedAddress(id))
-      if (savedIp != null) pairedAddresses[id] = savedIp
-    }
-  }
-
   private class Exchange(val opened: Long, val address: String, val target: String) {
     var id = ""
     var sequence = ""
@@ -323,11 +316,11 @@ internal class TvDiscoveryCore(
                 SubtitleMessage.appendQuoted(this, acceptedProof)
                 append('}')
               }
+              onPeerVerified(exchange.id, exchange.address)
               conn.send(response)
               exchange.finished = true
               key.fill(0)
               exchange.key = null
-              runCatching { onPeerVerified(exchange.id, exchange.address) }
             }
             else -> error("Unknown discovery message")
           }

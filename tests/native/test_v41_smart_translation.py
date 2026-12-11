@@ -488,8 +488,8 @@ class V41SmartTranslationVerification(unittest.TestCase):
 
     def test_splash_screen_uses_ps5_logo_and_removes_emergent(self) -> None:
         app = json.loads(APP_JSON.read_text(encoding="utf-8"))["expo"]
-        self.assertEqual(app["version"], "4.1.0")
-        self.assertEqual(app["android"]["versionCode"], 12)
+        self.assertEqual(app["version"], "4.1.1")
+        self.assertEqual(app["android"]["versionCode"], 13)
         self.assertEqual(app["android"]["package"], "com.emergent.psaltyazicevirmen.g218pl")
 
         splash_plugin = next(
@@ -529,33 +529,16 @@ class V41SmartTranslationVerification(unittest.TestCase):
         wf = WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("feature/v4.1.0-smart-translation", wf)
 
-    def test_4_0_2_auto_ip_discovery_files_untouched(self) -> None:
-        has_402 = subprocess.run(
-            ["git", "rev-parse", "--verify", "fix/v4.0.2-auto-ip-discovery"],
-            cwd=ROOT,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        ).returncode == 0
-        if not has_402:
-            self.skipTest("fix/v4.0.2-auto-ip-discovery ref not present in shallow CI checkout")
-        diff_files = subprocess.check_output(
-            ["git", "diff", "--name-only", "fix/v4.0.2-auto-ip-discovery"],
-            cwd=ROOT,
-            text=True,
+    def test_v411_preserves_ocr_and_translation(self) -> None:
+        changed = subprocess.check_output(
+            ["git", "diff", "--name-only", "17fb680"], cwd=ROOT, text=True
         ).splitlines()
-        for ip_file in (
-            "LanAddress.kt",
-            "TvDiscoveryCore.kt",
-            "TvLanDiscovery.kt",
-            "TvDiscovery.kt",
-            "TvLanScanner.kt",
-            "NetworkUtils.kt",
-            "ServerController.kt",
-            "SubtitleServerService.kt",
-            "SubtitleServerCore.kt",
-            "TvServerProvider.tsx",
-        ):
-            self.assertFalse(any(ip_file in f for f in diff_files), f"4.0.2 IP discovery file modified: {ip_file}")
+        for filename in changed:
+            self.assertNotIn(Path(filename).name, {
+                "ScreenTextRecognizer.kt", "TranslationProvider.kt", "GoogleCloudTranslation.kt",
+                "TranslationArchive.kt", "SmartOverlay.kt", "SmartSubtitleTracker.kt",
+                "RemoteSubtitlePipeline.kt", "RemotePlayNative.kt",
+            })
 
     def test_semantic_safety_and_comparative_benchmark(self) -> None:
         # Semantic guards

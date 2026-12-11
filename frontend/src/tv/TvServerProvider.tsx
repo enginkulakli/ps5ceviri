@@ -3,6 +3,7 @@ import { AppState, PermissionsAndroid, Platform } from "react-native";
 
 import { nativeModule, SendResult, TvServerState } from "@/src/native/bridge";
 import { useSettings } from "@/src/settings";
+import { newestSnapshot } from "./tvConnection";
 import { storage } from "@/src/utils/storage";
 
 export type NotifPermission = "granted" | "denied" | "blocked" | "unknown" | "not_needed";
@@ -31,7 +32,10 @@ const needsNotifPermission = Platform.OS === "android" && Number(Platform.Versio
 
 export function TvServerProvider({ children }: { children: React.ReactNode }) {
   const { settings, ready } = useSettings();
-  const [state, setState] = useState<TvServerState | null>(null);
+  const [state, replaceState] = useState<TvServerState | null>(null);
+  const setState = useCallback((next: TvServerState) => {
+    replaceState(prev => newestSnapshot(prev, next));
+  }, []);
   const [busy, setBusy] = useState<Ctx["busy"]>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [lastSend, setLastSend] = useState<Ctx["lastSend"]>(null);
@@ -67,13 +71,7 @@ export function TvServerProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!nativeModule) return;
-    const sub = nativeModule.addListener("onServerState", (s) =>
-      setState((prev) => ({
-        ...(prev ?? s),
-        ...s,
-        localIp: s.wifiConnected ? (s.localIp ?? prev?.localIp ?? null) : s.localIp,
-      })),
-    );
+    const sub = nativeModule.addListener("onServerState", setState);
     refresh();
     const app = AppState.addEventListener("change", (st) => st === "active" && refresh());
     return () => {
@@ -98,14 +96,14 @@ export function TvServerProvider({ children }: { children: React.ReactNode }) {
     setBusy("start");
     setActionError(null);
     try {
-      setState(await nativeModule.startTvServer(settings.tvPort, settings.tvIp || null));
+      setState(await nativeModule.startTvServer(settings.tvPort));
     } catch (e: any) {
       setActionError(e?.message ?? "Sunucu başlatılamadı");
     } finally {
       startingRef.current = false;
       setBusy(null);
     }
-  }, [settings.tvPort, settings.tvIp]);
+  }, [settings.tvPort, setState]);
   startRef.current = start;
 
   const stop = useCallback(async () => {
@@ -164,9 +162,9 @@ export function TvServerProvider({ children }: { children: React.ReactNode }) {
   // Sync allow-list + boot setting to native; auto-start when enabled.
   useEffect(() => {
     if (!nativeModule || !ready) return;
-    nativeModule.setAllowedTvIp(settings.tvIp || null).catch(() => {});
+    nativeModule.setAllowedTvIp(settings.manualTv, settings.tvIp || null).catch(() => {});
     nativeModule.setStartOnBoot(settings.autoConnect && settings.foregroundService).catch(() => {});
-  }, [ready, settings.tvIp, settings.autoConnect, settings.foregroundService]);
+  }, [ready, settings.manualTv, settings.tvIp, settings.autoConnect, settings.foregroundService]);
 
   useEffect(() => {
     if (!nativeModule || !ready || autoStarted.current || !state) return;

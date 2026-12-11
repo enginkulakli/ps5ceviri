@@ -142,7 +142,8 @@ export function TvServerPanel({ idPrefix, showManual = true }: { idPrefix: strin
           <Text style={styles.label}>Otomatik TV bağlantısı</Text>
           <Text style={styles.meta}>İlk bağlantıda TV’de “Ağda Cihaz Bul” seçeneğini açın.</Text>
           {discovery.paired.map(tv => (
-            <Text key={tv.id} style={styles.meta}>TV {tv.id.slice(0, 6).toUpperCase()} · Eşleştirildi{tv.ip ? ` · ${tv.ip}` : ""}</Text>
+            <Button key={tv.id} variant="secondary" label={`TV ${tv.id.slice(0, 6).toUpperCase()} · ${tv.ip ?? "Eşleştirildi"} · Seç`}
+              onPress={() => void nativeModule!.selectPairedTv(tv.id).catch(() => setPairingStatus({ id: tv.id, error: "TV seçilemedi." }))} />
           ))}
           {discovery.waiting.map(tv => (
             <View key={tv.id} style={styles.block}>

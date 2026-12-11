@@ -2,7 +2,9 @@ import { requireOptionalNativeModule } from "expo";
 import type { ConsolePairing, DiscoveredConsole } from "@/src/native/consoleRecords";
 
 export type RemotePlayStatus = {
+  revision: number;
   active: boolean;
+  confirmedHost: string | null;
   host: string | null;
   pairingReference: string | null;
   consoleIdentity: string | null;
@@ -21,6 +23,7 @@ export type OcrRegion = { x: number; y: number; w: number; h: number };
 
 
 export type TvServerState = {
+  revision: number;
   running: boolean;
   port: number;
   allowedIp: string | null;
@@ -53,9 +56,10 @@ export interface Ps5TranslatorNativeModule {
   approveDiscoveredTv(id: string, code: string): Promise<void>;
   getServerState(): Promise<TvServerState>;
   getLocalIpAddress(): Promise<string | null>;
-  startTvServer(port: number, allowedTvIp: string | null): Promise<TvServerState>;
+  startTvServer(port: number): Promise<TvServerState>;
   stopTvServer(): Promise<TvServerState>;
-  setAllowedTvIp(ip: string | null): Promise<void>;
+  selectPairedTv(id: string): Promise<void>;
+  setAllowedTvIp(manual: boolean, ip: string | null): Promise<void>;
   getTvClientCount(): Promise<number>;
   sendSubtitle(text: string, force: boolean): Promise<SendResult>; // sends exactly {"text":"..."}
   setStartOnBoot(enabled: boolean): Promise<void>;
@@ -73,13 +77,14 @@ export interface Ps5TranslatorNativeModule {
   stopScreenCapture(): Promise<void>;
   recognizeLatestScreen(): Promise<Array<{text: string; left: number; top: number; right: number; bottom: number}>>;
   openExternalRemotePlay(): Promise<boolean>;
-  discoverConsoles(timeoutMs: number): Promise<DiscoveredConsole[]>;
+  getDiscoveryNetwork(): Promise<string | null>;
+  discoverConsoles(timeoutMs: number, previous: string | null): Promise<DiscoveredConsole[]>;
   registerConsole(host: string, psnAccountIdBase64: string, pin: string): Promise<ConsolePairing>;
   getConsolePairing(reference: string): Promise<ConsolePairing>;
   getInstalledVersionName(): Promise<string | null>;
   isConsoleRegistered(host: string): Promise<boolean>;
   forgetConsole(reference: string): Promise<void>;
-  startSession(host: string, options: { settingsJson: string; keepWifiAwake: boolean; pairingReference?: string }): Promise<void>;
+  startSession(host: string, options: { settingsJson: string; keepWifiAwake: boolean; manualAddress?: boolean; pairingReference?: string }): Promise<void>;
   updateTranslation(settingsJson: string): Promise<void>;
   getCloudStatus(): Promise<string>;
   saveCloudKey(key: string): Promise<void>;

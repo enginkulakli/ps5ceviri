@@ -16,6 +16,7 @@ import { changeConsoleAddress, credentialSlot, mergeByConsoleIdentity,
 import { useRemotePlay } from "@/src/native/RemotePlayProvider";
 import { PSN_ACCOUNT_KEY, useSettings } from "@/src/settings";
 import { makeStyles, useTheme } from "@/src/theme";
+import { displayedTvAddress } from "@/src/tv/tvConnection";
 import { useTvServer } from "@/src/tv/TvServerProvider";
 import { storage } from "@/src/utils/storage";
 
@@ -241,8 +242,10 @@ export default function ConnectScreen() {
         <Text testID="tablet-ip-text" style={styles.ip}>{shownIp ?? "Alınamadı"}</Text>
         <Text style={styles.meta}>Ağ: {wifi || "—"}</Text>
         {Platform.OS === "web" ? <Notice kind="info" text="Web önizlemede gösterilen IP sunucunun IP'sidir, TV erişemez. Gerçek yerel IP tablette görünür." /> : null}
-        <Field testID="tv-ip-input" label="TV IP adresi (sadece bu IP kabul edilir)" placeholder="192.168.1.50 — boş: herkes" keyboardType="numbers-and-punctuation" autoCapitalize="none"
-          value={tvIpDraft ?? settings.tvIp} error={tvIpErr}
+        <Button label={settings.manualTv ? "Otomatik keşfe geç" : "Manuel IP kullan"} variant="secondary"
+          onPress={() => { setTvIpDraft(null); setTvIpErr(null); update({ manualTv: !settings.manualTv }); }} />
+        <Field editable={settings.manualTv} testID="tv-ip-input" label="TV IP adresi (sadece bu IP kabul edilir)" placeholder="TV adresi bekleniyor" keyboardType="numbers-and-punctuation" autoCapitalize="none"
+          value={displayedTvAddress(settings.manualTv, tvIpDraft, settings.tvIp, tvServer.state?.allowedIp)} error={tvIpErr}
           onChangeText={(v) => { setTvIpDraft(v); const t = v.trim(); if (!t || IP_RE.test(t)) { update({ tvIp: t }); setTvIpErr(null); } else setTvIpErr("Geçersiz IPv4 adresi (kaydedilmedi)"); }}
         />
         <Text style={styles.meta}>TV uygulaması şu adrese bağlanır: {wsUrl}</Text>

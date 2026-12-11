@@ -26,8 +26,11 @@ internal class TvDiscovery(
   localIpProvider: () -> String? = { ServerController.localIp },
   onPeerVerified: (id: String, address: String) -> Unit = { _, _ -> },
 ) {
+  private val store = AndroidTvDiscoveryStore(context.applicationContext)
+  fun pairedIds() = store.pairedIds()
+
   private val core = TvDiscoveryCore(
-    store = AndroidTvDiscoveryStore(context.applicationContext),
+    store = store,
     subtitlePort = subtitlePort,
     discoveryPort = TvDiscoveryCore.DEFAULT_PORT,
     allowLoopback = false,

@@ -1,4 +1,4 @@
-import expo.modules.ps5translator.ConsoleDiscovery
+import expo.modules.ps5translator.ConsoleDdp
 import expo.modules.ps5translator.matchingConsoleAddress
 import expo.modules.ps5translator.normalizeConsoleIdentity
 import expo.modules.ps5translator.parseConsoleSighting
@@ -47,7 +47,10 @@ private fun checkUdpDiscovery() {
       server.send(DatagramPacket(reply, reply.size, packet.address, packet.port))
     }
     Thread(responder, "synthetic-ddp-console").start()
-    val results = ConsoleDiscovery.scan(600, address.hostAddress)
+    val results = mutableListOf<expo.modules.ps5translator.ConsoleSighting>()
+    ConsoleDdp.scan(address, 32, address.hostAddress, 600, {}, { ip, message ->
+      parseConsoleSighting(message, ip)?.let(results::add)
+    })
     responder.get(2, TimeUnit.SECONDS)
     check(results.single().identity == identity)
     check(results.single().host == address.hostAddress)

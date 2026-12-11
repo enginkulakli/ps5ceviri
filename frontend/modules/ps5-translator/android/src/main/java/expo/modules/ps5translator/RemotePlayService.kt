@@ -19,9 +19,11 @@ import java.nio.ByteBuffer
 import java.util.concurrent.Executors
 
 internal data class RemotePlayStatus(
+  val revision: Long = 0,
   val active: Boolean = false,
   val host: String? = null,
   val pairingReference: String? = null,
+  val confirmedHost: String? = null,
   val consoleIdentity: String? = null,
   val console: String = "Bekliyor",
   val session: String = "Kapalı",
@@ -40,6 +42,8 @@ class RemotePlayService : Service() {
   private var pipeline: RemoteSubtitlePipeline? = null
   private var decoder: RemoteVideoDecoder? = null
   private var nativeHandle = 0L
+  private var manualAddress = false
+  private val attemptedHosts = java.util.concurrent.CopyOnWriteArraySet<String>()
   private var attemptNumber = 0
   private var streamToken = 0L
   private var streamingSince = 0L
@@ -84,22 +88,42 @@ class RemotePlayService : Service() {
     stopWork()
     val config = RemotePlayOptions(host, intent.getBooleanExtra("wifi", true),
       TranslationOptions.parse(intent.getStringExtra("translation") ?: "{}"))
-    status = RemotePlayStatus(active = true, host = host, pairingReference = reference,
+    status = RemotePlayStatus(revision = status.revision + 1, active = true, host = host, pairingReference = reference,
       consoleIdentity = ConsoleCredentials.identityOf(applicationContext, reference), console = "PS5'e bağlanılıyor")
     options = config
+    manualAddress = intent.getBooleanExtra("manualAddress", false)
     attemptNumber = 0
+    attemptedHosts.clear()
     try {
       acquireLocks(config.keepWifiAwake)
       pipeline = RemoteSubtitlePipeline(applicationContext, handler, config.translation, ::update).also { it.prepare() }
-      connect()
+      if (manualAddress) connect() else discoverBeforeConnect(config)
     } catch (e: Exception) {
       finish(e.message ?: "Çeviri başlatılamadı")
     }
   }
 
+  private fun discoverBeforeConnect(config: RemotePlayOptions) {
+    val token = streamToken
+    val identity = status.consoleIdentity
+    discoveryWorker.execute {
+      val lan = NetworkUtils.lan(this)
+      val found = runCatching { ConsoleDiscovery.scan(this, 950, config.host) }.getOrDefault(emptyList())
+      val candidate = if (identity != null) matchingConsoleAddress(found, identity, config.host)
+        else found.firstOrNull { it.host == config.host }?.host
+          ?: found.filter { !it.standby && it.identity != null }.singleOrNull()?.host
+      handler.post {
+        if (token != streamToken || options == null) return@post
+        if (candidate != null && lan == NetworkUtils.lan(this)) options = options?.copy(host = candidate)
+        connect()
+      }
+    }
+  }
+
   private fun connect() {
     val config = options ?: return
-    status = status.copy(console = "PS5'e bağlanılıyor", session = "Oturum açılıyor", video = "Kare bekleniyor", error = null)
+    status = status.copy(revision = status.revision + 1, console = "PS5'e bağlanılıyor", session = "Oturum açılıyor", video = "Kare bekleniyor", error = null)
+    attemptedHosts.add(config.host)
     val reference = status.pairingReference ?: config.host
     val keys = try {
       ConsoleCredentials.read(applicationContext, reference)
@@ -107,6 +131,7 @@ class RemotePlayService : Service() {
     } catch (_: Exception) {
       return finish("PS5 eşleştirme anahtarları okunamadı.")
     }
+    val lan = NetworkUtils.lan(this)
     val token = ++streamToken
     val videoDecoder = try {
       RemoteVideoDecoder()
@@ -129,7 +154,12 @@ class RemotePlayService : Service() {
             if (token != streamToken) return@post
             when (code) {
               0 -> {
-                update { it.copy(console = "PS5 bağlı", session = "Remote Play açık") }
+                if (lan != NetworkUtils.lan(this@RemotePlayService)) {
+                  retry("Yerel ağ değişti")
+                  return@post
+                }
+                android.util.Log.i("RemotePlay", "Session authenticated")
+                update { it.copy(confirmedHost = config.host, host = config.host, console = "PS5 bağlı", session = "Remote Play açık") }
                 if (status.consoleIdentity == null) identifyConnectedConsole(config.host, reference, token)
               }
               1 -> finish("PS5 oturum için kullanıcı giriş kodu istiyor. PS5'te bu kullanıcıyla giriş yapın ve yeniden deneyin.")
@@ -188,32 +218,35 @@ class RemotePlayService : Service() {
       video = "Bekliyor", ocr = "Görüntü bekleniyor", error = reason) }
     handler.postDelayed(reconnect, delay)
     val config = options ?: return
-    status.consoleIdentity?.let { refreshConsoleAddress(config, it, streamToken) }
+    if (manualAddress) return
+    refreshConsoleAddress(config, status.consoleIdentity, streamToken)
   }
 
-  private fun refreshConsoleAddress(config: RemotePlayOptions, identity: String, token: Long) {
+  private fun refreshConsoleAddress(config: RemotePlayOptions, identity: String?, token: Long) {
     discoveryWorker.execute {
-      val address = runCatching {
-        matchingConsoleAddress(ConsoleDiscovery.scan(750), identity, config.host)
-      }.getOrNull() ?: return@execute
-      if (address == config.host) return@execute
+      val lan = NetworkUtils.lan(this) ?: return@execute
+      val found = runCatching { ConsoleDiscovery.scan(this, 700, config.host) }.getOrNull() ?: return@execute
+      val address = if (identity == null) {
+        val candidates = found.filter { !it.standby && it.identity != null }.map { it.host }.distinct().sorted()
+        candidates.firstOrNull { it !in attemptedHosts }
+      } else matchingConsoleAddress(found, identity, config.host)
+      if (address == null || address == config.host) return@execute
       handler.post {
-        if (token != streamToken || options !== config) return@post
+        if (token != streamToken || options !== config || NetworkUtils.lan(this) != lan) return@post
         options = config.copy(host = address)
-        update { it.copy(host = address) }
+        android.util.Log.d("RemotePlay", "DDP reconnect candidate selected")
       }
     }
   }
 
   private fun identifyConnectedConsole(host: String, reference: String, token: Long) {
     discoveryWorker.execute {
+      val lan = NetworkUtils.lan(this) ?: return@execute
       val identity = runCatching {
-        val directed = ConsoleDiscovery.scan(700, host).mapNotNull { it.identity }.distinct()
-        if (directed.isNotEmpty()) directed.singleOrNull()
-        else ConsoleDiscovery.scan(950).filter { it.host == host }.mapNotNull { it.identity }.distinct().singleOrNull()
+        ConsoleDiscovery.scan(this, 850, host).filter { it.host == host }.mapNotNull { it.identity }.distinct().singleOrNull()
       }.getOrNull() ?: return@execute
       handler.post {
-        if (token != streamToken) return@post
+        if (token != streamToken || NetworkUtils.lan(this) != lan) return@post
         val verified = runCatching { ConsoleCredentials.confirmLegacyIdentity(applicationContext, reference, identity) }
           .getOrNull() ?: return@post
         update { it.copy(consoleIdentity = verified) }
@@ -252,7 +285,7 @@ class RemotePlayService : Service() {
   }
 
   private fun update(transform: (RemotePlayStatus) -> RemotePlayStatus) {
-    status = transform(status)
+    status = transform(status).copy(revision = status.revision + 1)
   }
 
   private fun acquireLocks(keepWifiAwake: Boolean) {
@@ -303,10 +336,10 @@ class RemotePlayService : Service() {
     @Volatile internal var status = RemotePlayStatus()
       private set
 
-    internal fun start(context: Context, host: String, reference: String, keepWifiAwake: Boolean, rawOptions: String) {
+    internal fun start(context: Context, host: String, reference: String, keepWifiAwake: Boolean, rawOptions: String, manualAddress: Boolean) {
       TranslationOptions.parse(rawOptions)
       val intent = Intent(context, RemotePlayService::class.java).setAction(ACTION_START)
-        .putExtra("host", host).putExtra("pairing", reference).putExtra("wifi", keepWifiAwake).putExtra("translation", rawOptions)
+        .putExtra("manualAddress", manualAddress).putExtra("host", host).putExtra("pairing", reference).putExtra("wifi", keepWifiAwake).putExtra("translation", rawOptions)
       if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent) else context.startService(intent)
     }
 

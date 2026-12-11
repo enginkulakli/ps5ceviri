@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  applyConsoleDiscovery, applyPairingRecords, changeConsoleAddress, credentialSlot, validConsoleAddress,
+  applyConsoleDiscovery, applyPairingRecords, confirmSessionAddress, changeConsoleAddress, credentialSlot, validConsoleAddress,
 } from "../../frontend/src/native/consoleRecords.ts";
 
 const mac = "112233aabbcc";
@@ -17,7 +17,7 @@ test("A new DHCP lease and duplicate discovery responses keep one known paired r
   const before = { consoles: [paired, { ...paired, id: "copy", registered: false }], selectedConsoleId: "copy" };
   const next = applyConsoleDiscovery(before, [sighting(mac, oldAddress, "standby"),
     sighting(mac, newAddress), sighting(mac, newAddress)], []);
-  assert.deepEqual(next, records({ ...paired, host: newAddress }));
+  assert.deepEqual(next, records(paired));
   assert.equal(credentialSlot(next.consoles[0]), "mac-" + mac);
   assert.equal(before.consoles[0].host, oldAddress);
 });
@@ -31,7 +31,7 @@ test("Manual edit survives serialization and still uses the original legacy cred
 
   const learned = applyPairingRecords(loaded, [{ reference: oldAddress, identity: mac, registered: true }]);
   const next = applyConsoleDiscovery(learned, [sighting(mac, "192.168.1.28")], []);
-  assert.equal(next.consoles[0].host, "192.168.1.28");
+  assert.equal(next.consoles[0].host, newAddress);
   assert.equal(credentialSlot(next.consoles[0]), oldAddress);
 });
 
@@ -41,7 +41,7 @@ test("Legacy identity needs verification before merging a discovery record", () 
   assert.deepEqual(applyConsoleDiscovery(before, [], []), before);
 
   const both = applyConsoleDiscovery(before, [sighting(mac, newAddress)], []);
-  assert.equal(both.consoles.length, 2);
+  assert.deepEqual(both, before);
   const moved = changeConsoleAddress(both, legacy.id, newAddress);
   const verified = applyPairingRecords(moved, [{ reference: oldAddress, identity: mac, registered: true }]);
   assert.equal(verified.consoles.length, 1);
@@ -78,4 +78,17 @@ test("Invalid, non-canonical, loopback and multicast addresses are rejected", ()
     assert.equal(validConsoleAddress(address), false);
     assert.throws(() => changeConsoleAddress(records(legacy), legacy.id, address), /IPv4/);
   }
+});
+
+test("Only a successful session moves a legacy record, preserving selection and credential slot", () => {
+  const before = records(legacy);
+  assert.deepEqual(applyConsoleDiscovery(before, [sighting(mac, newAddress), sighting(otherMac, oldAddress)], []), before);
+  const next = confirmSessionAddress(before, oldAddress, newAddress, mac);
+  assert.equal(next.consoles.length, 1);
+  assert.equal(next.selectedConsoleId, oldAddress);
+  assert.equal(next.consoles[0].host, newAddress);
+  assert.equal(credentialSlot(next.consoles[0]), oldAddress);
+  assert.equal(confirmSessionAddress(next, oldAddress, oldAddress, otherMac), null);
+  assert.equal(confirmSessionAddress(next, "missing-slot", oldAddress, mac), null);
+  assert.deepEqual(applyConsoleDiscovery(next, [sighting(mac, oldAddress)], []), next);
 });

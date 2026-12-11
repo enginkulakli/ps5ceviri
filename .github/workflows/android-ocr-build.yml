@@ -17,6 +17,7 @@ on:
       - feature/v3.2.2-translation-modes
       - fix/v4.0.2-auto-ip-discovery
       - feature/v4.1.0-smart-translation
+      - fix/v4.1.1-network-discovery
     paths:
       - 'frontend/**'
       - 'tests/native/**'
@@ -29,6 +30,8 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -62,6 +65,9 @@ jobs:
       - name: Install JS dependencies
         working-directory: frontend
         run: yarn install --frozen-lockfile
+      - name: Type-check React Native application
+        working-directory: frontend
+        run: yarn tsc --noEmit
       - name: Generate Android project
         working-directory: frontend
         run: CI=1 npx expo prebuild --platform android
@@ -109,6 +115,46 @@ jobs:
           logging=$(find "$compiler" -maxdepth 1 -name 'slf4j-api-*.jar' -print -quit)
           test -f "$socket" && test -f "$stdlib" && test -f "$logging"
           KOTLIN_COMPILER_DIR="$compiler" NATIVE_TEST_CLASSPATH="$stdlib:$socket:$logging" bash tests/native/run_core_checks.sh
+      - name: Verify ARM64 APK and upgrade signature against 4.1.0
+        if: github.ref == 'refs/heads/fix/v4.1.1-network-discovery'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          baseline="$RUNNER_TEMP/baseline"
+          mkdir -p "$baseline"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16100568992/zip" > "$baseline.zip"
+          echo "c2dc4324955a94be0aa6c1f727b544529f7874b80fb9ce0f4f1323634f411361  $baseline.zip" | sha256sum -c -
+          unzip -q "$baseline.zip" -d "$baseline"
+          old=$(find "$baseline" -type f -name '*.apk' -print -quit)
+          apk=frontend/android/app/build/outputs/apk/release/app-release.apk
+          tools="$ANDROID_HOME/build-tools/37.0.0"
+          for file in "$old" "$apk"; do
+            unzip -tq "$file" > /dev/null
+            "$tools/apksigner" verify --verbose --print-certs "$file" > "$file.signers"
+            "$tools/aapt" dump badging "$file" > "$file.badging"
+          done
+          python3 - "$old" "$apk" <<'PYVERIFY'
+          import hashlib, pathlib, re, sys, zipfile
+          def metadata(path):
+              line = pathlib.Path(path + ".badging").read_text().splitlines()[0]
+              fields = dict(re.findall(r"(\w+)='([^']*)'", line))
+              certs = sorted(re.findall(r"^Signer #\d+ certificate SHA-256 digest: ([0-9a-fA-F]+)$",
+                  pathlib.Path(path + ".signers").read_text(), re.M))
+              assert certs, "Missing signer digest"
+              return fields, certs
+          old, new = sys.argv[1:]
+          a, ca = metadata(old)
+          b, cb = metadata(new)
+          assert (a["versionName"], a["versionCode"]) == ("4.1.0", "12"), a
+          assert (b["versionName"], b["versionCode"]) == ("4.1.1", "13"), b
+          assert a["name"] == b["name"] and ca == cb, "Package or signer changed"
+          with zipfile.ZipFile(new) as apk:
+              assert {p.split("/")[1] for p in apk.namelist() if p.startswith("lib/") and p.endswith(".so")} == {"arm64-v8a"}
+          print("Package", b["name"], "version", b["versionName"], b["versionCode"])
+          print("4.1.0 signer", ca, "4.1.1 signer", cb)
+          print("APK SHA-256", hashlib.sha256(pathlib.Path(new).read_bytes()).hexdigest())
+          PYVERIFY
       - uses: actions/upload-artifact@v4
         with:
           name: ps5ceviri-standalone-arm64-apk

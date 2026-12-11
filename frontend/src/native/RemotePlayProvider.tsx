@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { AppState } from "react-native";
 
 import { hasNative, nativeModule, type RemotePlayStatus } from "@/src/native/bridge";
-import { applyConsoleDiscovery, applyPairingRecords, credentialSlot, mergeByConsoleIdentity } from "@/src/native/consoleRecords";
+import { applyConsoleDiscovery, applyPairingRecords, credentialSlot, confirmSessionAddress } from "@/src/native/consoleRecords";
 import { useSettings } from "@/src/settings";
 import { useTvServer } from "@/src/tv/TvServerProvider";
 
@@ -18,11 +18,16 @@ const RemotePlayContext = createContext<{
 export function RemotePlayProvider({ children }: { children: ReactNode }) {
   const { settings, ready, update } = useSettings();
   const tv = useTvServer();
-  const [status, setStatus] = useState<RemotePlayStatus | null>(null);
+  const [status, replaceStatus] = useState<RemotePlayStatus | null>(null);
+  const setStatus = useCallback((next: RemotePlayStatus) => {
+    replaceStatus(prev => !prev || next.revision >= prev.revision ? next : prev);
+  }, []);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [discoveryError, setDiscoveryError] = useState<string | null>(null);
   const discovery = useRef<Promise<void> | null>(null);
+  const latest = useRef(settings);
+  latest.current = settings;
   const hasSavedConsoles = settings.consoles.some(console => console.registered);
   const { mode, translationSystem, sourceLang, targetLang, engine, ocrRegion, exclusions, ocrIntervalMs, clearDelayMs, minimumVisibleMs,
     sensitivity, confirmations, glossary, gameId, generalArchive, shareEngines, dailyCharacters, monthlyCharacters } = settings;
@@ -90,12 +95,17 @@ export function RemotePlayProvider({ children }: { children: ReactNode }) {
     if (!bridge || !hasNative("discoverConsoles") || !hasNative("getConsolePairing")) return Promise.resolve();
     setDiscoveryError(null);
     discovery.current = (async () => {
-      const found = await bridge.discoverConsoles(3000);
+      const before = latest.current;
+      const previous = before.consoles.find(console => console.id === before.selectedConsoleId)?.host;
+      const network = await bridge.getDiscoveryNetwork();
+      const found = await bridge.discoverConsoles(1400, previous ?? null);
       if (!found.length) throw new Error("Ağda PS5 bulunamadı. Konsolun açık ve aynı yerel ağda olduğunu kontrol edin.");
       const identities = [...new Set(found.flatMap(console => console.identity ? [console.identity] : []))];
       const results = await Promise.allSettled(identities.map(identity => bridge.getConsolePairing("mac-" + identity)));
       const pairings = results.flatMap(result => result.status === "fulfilled" ? [result.value] : []);
-      update(current => applyConsoleDiscovery(current, found, pairings));
+      if (!network || await bridge.getDiscoveryNetwork() !== network) return;
+      update(current => current.consoles === before.consoles && current.selectedConsoleId === before.selectedConsoleId
+        ? applyConsoleDiscovery(current, found, pairings) : null);
     })().catch(cause => {
       setDiscoveryError(cause instanceof Error ? cause.message : "PS5 ağ araması tamamlanamadı.");
       throw cause;
@@ -111,16 +121,10 @@ export function RemotePlayProvider({ children }: { children: ReactNode }) {
     return () => subscription.remove();
   }, [ready, hasSavedConsoles, discoverConsoles]);
 
-  const { host, pairingReference, consoleIdentity } = status ?? {};
+  const { confirmedHost: host, pairingReference, consoleIdentity } = status ?? {};
   useEffect(() => {
-    if (!ready || !host || !pairingReference || !consoleIdentity) return;
-    update(current => {
-      const selected = current.consoles.find(console => credentialSlot(console) === pairingReference);
-      if (!selected || (selected.host === host && selected.identity === consoleIdentity)) return null;
-      const consoles = current.consoles.map(console => console.id === selected.id
-        ? { ...console, host, pairingReference, identity: consoleIdentity } : console);
-      return mergeByConsoleIdentity({ consoles, selectedConsoleId: current.selectedConsoleId });
-    });
+    if (!ready || !host || !pairingReference) return;
+    update(current => confirmSessionAddress(current, pairingReference, host, consoleIdentity ?? null));
   }, [ready, host, pairingReference, consoleIdentity, update]);
 
   const toggle = async () => {
@@ -134,7 +138,7 @@ export function RemotePlayProvider({ children }: { children: ReactNode }) {
         const selected = settings.consoles.find((console) => console.id === settings.selectedConsoleId)
           ?? settings.consoles.find((console) => console.registered);
         if (!selected?.registered) throw new Error("Bağlantı sekmesinde bir PS5 seçip eşleştirin.");
-        await nativeModule.startSession(selected.host, { settingsJson, keepWifiAwake: settings.keepWifiAwake, pairingReference: credentialSlot(selected) });
+        await nativeModule.startSession(selected.host, { settingsJson, manualAddress: selected.manualAddress, keepWifiAwake: settings.keepWifiAwake, pairingReference: credentialSlot(selected) });
         if (!tv.state?.running && tv.busy !== "start") void tv.start();
       }
       setStatus(await nativeModule.getRemotePlayStatus());

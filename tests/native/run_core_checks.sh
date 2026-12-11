@@ -8,6 +8,13 @@ build_dir=$(mktemp -d)
 trap 'rm -rf "$build_dir"' EXIT
 core=frontend/modules/ps5-translator/android/src/main/java/expo/modules/ps5translator/core
 
+for check in tests/native/*DiscoveryChecks.java; do
+  [[ -f "$check" ]] || continue
+  javac -sourcepath "$core/../../../.." -d "$build_dir" "$check"
+  name=$(basename "$check" .java)
+  java -cp "$build_dir" "expo.modules.ps5translator.$name"
+done
+
 java -cp "$KOTLIN_COMPILER_DIR/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler \
   -no-stdlib -no-reflect -classpath "$NATIVE_TEST_CLASSPATH" -d "$build_dir/harness.jar" \
   "$core"/*.kt tests/native/{Harness,StabilityChecks,SmartOverlayChecks,V32SubtitleChecks,V32FullScreenChecks,V32DiscoveryChecks,V321LatencyComparison,V322PhoneChecks,V41SmartTranslationChecks}.kt
@@ -15,6 +22,6 @@ printf 'QUIT\n' | java -cp "$build_dir/harness.jar:$NATIVE_TEST_CLASSPATH" Harne
 java -cp "$build_dir/harness.jar:$NATIVE_TEST_CLASSPATH" V321LatencyComparisonKt
 java -cp "$build_dir/harness.jar:$NATIVE_TEST_CLASSPATH" V322PhoneChecksKt
 java -cp "$build_dir/harness.jar:$NATIVE_TEST_CLASSPATH" V41SmartTranslationChecksKt
-node --test tests/native/{console_records,region_geometry}.test.mjs
+node --test tests/native/*.test.mjs
 python3 -m unittest tests/native/test_auto_ip_discovery.py
 python3 -m unittest tests/native/test_v41_smart_translation.py

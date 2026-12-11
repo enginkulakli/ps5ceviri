@@ -200,11 +200,19 @@ fun checksV32Discovery() {
     )
     check(restartedDiscovery.start(3000) == null)
     try {
-      // Paired TV stays permitted across Android restart even if manual allowedIp holds an old TV IP
-      check(restartedDiscovery.permits("127.0.0.1"))
-      check(restartedDiscovery.permits("::ffff:127.0.0.1"))
+      // Persisted addresses remain visible, but require fresh proof after restart.
+      check(!restartedDiscovery.permits("127.0.0.1"))
+      check(!restartedDiscovery.permits("::ffff:127.0.0.1"))
       check(!restartedDiscovery.permits("192.168.1.99"))
       check(restartedDiscovery.snapshot().paired.single().let { it.id == tvId && it.ip == "127.0.0.1" })
+
+      val impostor = TestWsClient("ws://127.0.0.1:$discoveryPort/ps5-discovery")
+      check(impostor.connectBlocking(3, TimeUnit.SECONDS))
+      impostor.send("""{"type":"discover","version":1,"tvId":"$tvId","nonce":"${DeviceDiscoveryProof.randomId()}","pair":false}""")
+      check(FlatJson.parseObject(impostor.awaitMessage())?.get("type") == "challenge")
+      impostor.send("""{"type":"authenticate","proof":"${"0".repeat(64)}"}""")
+      waitUntil { impostor.closedCode != null }
+      check(!restartedDiscovery.permits("127.0.0.1"))
 
       // Rediscovery without manual re-pairing (pair=false) succeeds immediately
       val rediscover = TestWsClient("ws://127.0.0.1:$discoveryPort/ps5-discovery")

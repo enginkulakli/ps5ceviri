@@ -32,6 +32,7 @@ class ServerStartException(message: String) : CodedException("ERR_TV_SERVER_STAR
 class RemotePlayArguments : Record {
   @Field var settingsJson: String = "{}"
   @Field var keepWifiAwake: Boolean = true
+  @Field var manualAddress: Boolean = false
   @Field var pairingReference: String? = null
 }
 
@@ -58,8 +59,6 @@ class Ps5TranslatorModule : Module() {
 
     AsyncFunction("getServerState") {
       ServerController.attachContext(context)
-      ServerController.localIp = NetworkUtils.localIpv4(context)
-      ServerController.wifiConnected = NetworkUtils.isOnWifi(context)
       val snap = ServerController.core.snapshot()
       if (snap.running && ServerController.discovery?.isHealthy() != true && snap.port != 8790) {
         SubtitleServerService.checkHealth(context)
@@ -179,7 +178,7 @@ class Ps5TranslatorModule : Module() {
       val keys = ConsoleCredentials.read(context, reference)
         ?: error("Seçilen PS5'in eşleştirme kaydı bulunamadı.")
       keys.fill(0)
-      RemotePlayService.start(context, host, reference, args.keepWifiAwake, args.settingsJson)
+      RemotePlayService.start(context, host, reference, args.keepWifiAwake, args.settingsJson, args.manualAddress)
     }
 
     AsyncFunction("updateTranslation") { json: String -> RemotePlayService.configure(TranslationOptions.parse(json)) }
@@ -310,6 +309,8 @@ class Ps5TranslatorModule : Module() {
         putString("host", state.host)
         putString("pairingReference", state.pairingReference)
         putString("consoleIdentity", state.consoleIdentity)
+        putString("confirmedHost", state.confirmedHost)
+        putDouble("revision", state.revision.toDouble())
         putString("console", state.console)
         putString("session", state.session)
         putString("video", state.video)
@@ -321,8 +322,12 @@ class Ps5TranslatorModule : Module() {
       }
     }
 
-    AsyncFunction("discoverConsoles") { timeoutMs: Int ->
-      ArrayList(ConsoleDiscovery.scan(timeoutMs).map { console ->
+    AsyncFunction("getDiscoveryNetwork") {
+      NetworkUtils.lan(context)?.let { "${it.network.networkHandle}/${it.address.hostAddress}/${it.prefix}" }
+    }
+
+    AsyncFunction("discoverConsoles") { timeoutMs: Int, previous: String? ->
+      ArrayList(ConsoleDiscovery.scan(context, timeoutMs, previous).map { console ->
         Bundle().apply {
           putString("name", console.name)
           putString("host", console.host)
@@ -353,12 +358,10 @@ class Ps5TranslatorModule : Module() {
     }
 
     // Starts the foreground service and waits (off the UI thread) until the port is open or failed.
-    AsyncFunction("startTvServer") { port: Int, allowedTvIp: String? ->
+    AsyncFunction("startTvServer") { port: Int ->
       require(port in 1024..65535) { "Port 1024–65535 aralığında olmalı" }
       val prefs = ServerPrefs(context)
       prefs.port = port
-      prefs.allowedIp = allowedTvIp?.trim()?.takeIf { it.isNotEmpty() }
-      ServerController.core.setAllowedIp(prefs.allowedIp)
       val before = ServerController.core.snapshot().lastErrorAtMs
       SubtitleServerService.start(context)
       val deadline = System.currentTimeMillis() + 6000
@@ -378,14 +381,12 @@ class Ps5TranslatorModule : Module() {
       toBundle(ServerController.core.snapshot())
     }
 
-    AsyncFunction("setAllowedTvIp") { ip: String? ->
-      val v = ip?.trim()?.takeIf { it.isNotEmpty() }
-      val prefs = ServerPrefs(context)
-      if (prefs.allowedIp != v) {
-        prefs.allowedIp = v
-        ServerController.resetManualTvOverride(context)
-      }
-      ServerController.core.setAllowedIp(v)
+    AsyncFunction("setAllowedTvIp") { manual: Boolean, ip: String? ->
+      ServerController.configure(context, manual, ip)
+    }
+
+    AsyncFunction("selectPairedTv") { id: String ->
+      ServerController.selectTv(context, id)
     }
 
     AsyncFunction("getTvClientCount") {
@@ -451,6 +452,7 @@ class Ps5TranslatorModule : Module() {
   }
 
   private fun toBundle(s: ServerSnapshot): Bundle = Bundle().apply {
+    putDouble("revision", s.revision.toDouble())
     putBoolean("running", s.running)
     putInt("port", s.port)
     putString("allowedIp", s.allowedIp)

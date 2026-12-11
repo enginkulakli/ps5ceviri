@@ -24,6 +24,7 @@ data class ServerSnapshot(
   val lastError: String?,
   val lastErrorAtMs: Long,
   val startedAtMs: Long,
+  val revision: Long = 0,
 )
 
 enum class SendStatus { SENT, DUPLICATE, NO_CLIENTS, NOT_RUNNING }
@@ -45,6 +46,7 @@ data class SendResult(val status: SendStatus, val clients: Int)
 class SubtitleServerCore(
   private val onChange: (ServerSnapshot) -> Unit,
   private val clock: () -> Long = { System.currentTimeMillis() },
+  private val strictFilter: Boolean = false,
   private val authenticatedPeer: (String) -> Boolean = { false },
   private val onClientConnected: (String) -> Unit = {},
   private val onClientRejected: (String) -> Unit = {},
@@ -77,10 +79,12 @@ class SubtitleServerCore(
   private var startedAtMs = 0L
   private var running = false
 
+  private var revision = 0L
+
   fun snapshot(): ServerSnapshot = synchronized(lock) {
     ServerSnapshot(
       running, port, allowedIp, clients.values.toList(), lastSentText, lastSentAtMs, lastSentClients,
-      sentCount, rejectedCount, lastError, lastErrorAtMs, startedAtMs,
+      sentCount, rejectedCount, lastError, lastErrorAtMs, startedAtMs, ++revision,
     )
   }
 
@@ -104,9 +108,16 @@ class SubtitleServerCore(
     if (changed) emit()
   }
 
-  fun setAllowedIp(ip: String?) {
+  fun setAllowedIp(ip: String?, invalidateClients: Boolean = false) {
     val trimmed = ip?.trim()?.takeIf { it.isNotEmpty() }
-    allowedIp = trimmed?.let { LanAddress.normalizeIpv4String(it) ?: it }
+    val next = trimmed?.let { LanAddress.normalizeIpv4String(it) ?: it }
+    val removed = synchronized(lock) {
+      allowedIp = next
+      clients.keys.filter { strictFilter && (invalidateClients || addr(it) != next) }.also { stale ->
+        stale.forEach { clients.remove(it); overlayClients.remove(it); version2Clients.remove(it) }
+      }
+    }
+    removed.forEach { runCatching { it.close(1008, "TV selection changed") } }
     emit()
   }
 
@@ -141,7 +152,7 @@ class SubtitleServerCore(
   @Synchronized
   fun start(port: Int, allowedIp: String?, timeoutMs: Long = 4000): String? {
     stop()
-    setAllowedIp(allowedIp)
+    if (!strictFilter) setAllowedIp(allowedIp)
     val latch = CountDownLatch(1)
     var bindError: String? = null
     val s = Inner(port, latch) { bindError = it }
@@ -304,7 +315,7 @@ class SubtitleServerCore(
     override fun onOpen(conn: WebSocket, handshake: ClientHandshake) {
       val ip = addr(conn)
       val allow = allowedIp
-      if (allow != null && ip != allow && !authenticatedPeer(ip)) {
+      if (!strictFilter && allow != null && ip != allow && !authenticatedPeer(ip)) {
         synchronized(lock) { rejectedCount++ }
         recordError("İzin verilmeyen cihaz reddedildi: $ip")
         conn.close(1008, "not allowed")
@@ -313,6 +324,11 @@ class SubtitleServerCore(
       }
       val stale: List<WebSocket>
       synchronized(lock) {
+        if (strictFilter && (ip != allowedIp || !authenticatedPeer(ip))) {
+          rejectedCount++
+          conn.close(1008, "TV address unverified")
+          return
+        }
         stale = clients.keys.filter { addr(it) == ip && it != conn }
         if (server !== this || !running) {
           conn.close(1000, "server is stopping")

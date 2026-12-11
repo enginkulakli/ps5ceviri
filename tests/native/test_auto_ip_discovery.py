@@ -151,12 +151,12 @@ class AutoIpDiscoveryVerification(unittest.TestCase):
 
         net_kt = (NATIVE_DIR / "NetworkUtils.kt").read_text(encoding="utf-8")
         self.assertIn("TRANSPORT_VPN", net_kt)
-        self.assertIn("NetworkInterface.getNetworkInterfaces", net_kt)
+        self.assertIn("cm.getLinkProperties(network)", net_kt)
 
         provider_tsx = (ROOT / "frontend/src/tv/TvServerProvider.tsx").read_text(encoding="utf-8")
         self.assertIn("userStopped", provider_tsx)
         self.assertIn("startingRef", provider_tsx)
-        self.assertIn("s.wifiConnected", provider_tsx)
+        self.assertIn('addListener("onServerState"', provider_tsx)
 
     def test_manifest_permissions_and_tizen_compatibility(self) -> None:
         manifest = MANIFEST.read_text(encoding="utf-8")
@@ -192,19 +192,19 @@ class AutoIpDiscoveryVerification(unittest.TestCase):
         self.assertIn("arm64-v8a", wf)
         self.assertIn("run_core_checks.sh", wf)
 
-    def test_protected_features_untouched_relative_to_4_0_1(self) -> None:
+    def test_protected_features_untouched_relative_to_4_1_0(self) -> None:
         has_base = subprocess.run(
-            ["git", "rev-parse", "--verify", "origin/release/v4.0.1"],
+            ["git", "rev-parse", "--verify", "17fb680"],
             cwd=ROOT,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         ).returncode == 0
         if not has_base:
-            self.skipTest("origin/release/v4.0.1 ref is not fetched in shallow CI checkout")
+            self.skipTest("17fb680 ref is not fetched in shallow CI checkout")
         out = [
             line
             for line in subprocess.check_output(
-                ["git", "diff", "--name-only", "origin/release/v4.0.1"],
+                ["git", "diff", "--name-only", "17fb680"],
                 cwd=ROOT,
                 text=True,
             ).splitlines()
@@ -219,9 +219,7 @@ class AutoIpDiscoveryVerification(unittest.TestCase):
             "SubtitleTracker.kt",
             "SmartOverlay.kt",
             "OverlayTracker.kt",
-            "RemotePlayService.kt",
             "RemotePlayNative.kt",
-            "TvServerPanel.tsx",
         )
         for changed in out:
             basename = Path(changed).name

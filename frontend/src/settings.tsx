@@ -37,6 +37,7 @@ export type Settings = {
   monthlyCharacters: number;
   tvPort: number;
   tvIp: string;
+  manualTv: boolean;
   consoles: Console[];
   selectedConsoleId: string | null;
 };
@@ -66,6 +67,7 @@ export const DEFAULT_SETTINGS: Settings = {
   monthlyCharacters: 100000,
   tvPort: 8787,
   tvIp: "",
+  manualTv: false,
   consoles: [],
   selectedConsoleId: null,
 };

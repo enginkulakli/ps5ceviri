@@ -5,10 +5,7 @@ import expo.modules.ps5translator.core.LanAddress
 import expo.modules.ps5translator.core.ServerSnapshot
 import expo.modules.ps5translator.core.SubtitleServerCore
 import expo.modules.ps5translator.core.TvDiscoveryCore
-import expo.modules.ps5translator.core.TvLanDiscovery
 import java.util.concurrent.CopyOnWriteArraySet
-import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Process-wide owner of the WebSocket server and LAN TV discovery. The foreground service controls
@@ -18,14 +15,10 @@ object ServerController {
   @Volatile var localIp: String? = null
   @Volatile var wifiConnected: Boolean = false
   @Volatile private var appContext: Context? = null
-  @Volatile private var recognizedTvIp: String? = null
+  private val peerLock = Any()
+  private val access = TvPeerAccess()
   @Volatile private var discoverySubtitlePort: Int = -1
-
   private val listeners = CopyOnWriteArraySet<(ServerSnapshot) -> Unit>()
-  private val lastRejectedScanAtMs = AtomicLong(0L)
-  private val lanProbeExecutor = Executors.newSingleThreadExecutor { runnable ->
-    Thread(runnable, "tv-lan-probe").apply { isDaemon = true }
-  }
 
   @Volatile internal var discovery: TvDiscovery? = null
     private set
@@ -34,19 +27,37 @@ object ServerController {
 
   val core = SubtitleServerCore(
     onChange = { snap -> listeners.forEach { l -> runCatching { l(snap) } } },
-    authenticatedPeer = { ip -> isAuthorizedPeer(ip) },
-    onClientConnected = { ip -> onTvConnected(ip) },
-    onClientRejected = { ip -> onTvRejected(ip) },
+    strictFilter = true,
+    authenticatedPeer = { ip -> access.admit(ip, android.os.SystemClock.elapsedRealtime()) },
   )
 
   internal fun attachContext(context: Context) {
-    appContext = context.applicationContext
+    synchronized(peerLock) {
+      if (appContext != null) return
+      appContext = context.applicationContext
+      applyFilter(ServerPrefs(context))
+    }
   }
 
-  private fun isAuthorizedPeer(ip: String): Boolean {
-    val normalized = LanAddress.normalizeIpv4String(ip) ?: return false
-    if (discovery?.permits(normalized) == true) return true
-    return recognizedTvIp != null && recognizedTvIp == normalized
+  private fun applyFilter(prefs: ServerPrefs, invalidateClients: Boolean = false) {
+    access.configure(prefs.selectedTv, prefs.manualTv, prefs.allowedIp)
+    core.setAllowedIp(access.effectiveAddress(), invalidateClients)
+  }
+
+  fun configure(context: Context, manual: Boolean, ip: String?) = synchronized(peerLock) {
+    val prefs = ServerPrefs(context)
+    val changed = prefs.manualTv != manual
+    prefs.manualTv = manual
+    if (manual) prefs.allowedIp = ip?.let { LanAddress.normalizeIpv4String(it) }
+    applyFilter(prefs, changed)
+  }
+
+  fun selectTv(context: Context, id: String) = synchronized(peerLock) {
+    require(discovery?.pairedIds()?.contains(id) == true)
+    val prefs = ServerPrefs(context)
+    val changed = prefs.selectedTv != id
+    prefs.selectedTv = id
+    applyFilter(prefs, changed && !prefs.manualTv)
   }
 
   @Synchronized
@@ -60,14 +71,21 @@ object ServerController {
     }
     var lastError: String? = null
     for (attempt in 1..3) {
-      val candidate = TvDiscovery(
+      val epoch = access.epoch()
+      lateinit var candidate: TvDiscovery
+      candidate = TvDiscovery(
         context = context.applicationContext,
         subtitlePort = port,
         localIpProvider = { localIp ?: NetworkUtils.localIpv4(context.applicationContext) },
-        onPeerVerified = { _, address ->
-          recognizedTvIp = address
-          core.clearError()
-          notifyChanged()
+        onPeerVerified = { id, address ->
+          synchronized(peerLock) {
+            if (access.verified(epoch, id, address, android.os.SystemClock.elapsedRealtime())) {
+              val prefs = ServerPrefs(context)
+              if (prefs.selectedTv == null && candidate.pairedIds().singleOrNull() == id) prefs.selectedTv = id
+              applyFilter(prefs)
+              android.util.Log.i("TvDiscovery", "HMAC verified; selected=${prefs.selectedTv == id}")
+            }
+          }
         },
       )
       val err = runCatching { candidate.start(2500) }.getOrElse {
@@ -111,76 +129,11 @@ object ServerController {
     discovery = null
     discoverySubtitlePort = -1
     discoveryError = null
+    synchronized(peerLock) {
+      access.resetLan()
+      appContext?.let { applyFilter(ServerPrefs(it)) }
+    }
     previous?.shutdown()
-  }
-
-  internal fun resetManualTvOverride(context: Context) {
-    attachContext(context)
-    recognizedTvIp = null
-    ServerPrefs(context.applicationContext).knownTvIdentity = null
-  }
-
-  internal fun refreshKnownTvIpAsync(context: Context) {
-    attachContext(context)
-    val ctx = context.applicationContext
-    val prefs = ServerPrefs(ctx)
-    val knownId = prefs.knownTvIdentity ?: return
-    val configuredIp = prefs.allowedIp ?: return
-    lanProbeExecutor.execute {
-      runCatching {
-        val sightings = TvLanScanner.scan(
-          ctx,
-          timeoutMs = 1500,
-          candidateIps = listOfNotNull(configuredIp, recognizedTvIp),
-        )
-        val resolved = TvLanDiscovery.resolveMovedTvIp(sightings, knownId, configuredIp)
-        if (resolved != null) {
-          recognizedTvIp = resolved
-          if (resolved != configuredIp) core.clearError()
-          notifyChanged()
-        }
-      }
-    }
-  }
-
-  private fun onTvConnected(ip: String) {
-    val ctx = appContext ?: return
-    val normalized = LanAddress.normalizeIpv4String(ip) ?: return
-    if (!LanAddress.isLocalLanIpv4(normalized)) return
-    lanProbeExecutor.execute {
-      runCatching {
-        val sighting = TvLanScanner.inspectHost(normalized, timeoutMs = 800) ?: return@execute
-        val identity = sighting.identity ?: return@execute
-        ServerPrefs(ctx).knownTvIdentity = identity
-        recognizedTvIp = normalized
-      }
-    }
-  }
-
-  private fun onTvRejected(ip: String) {
-    val ctx = appContext ?: return
-    val normalized = LanAddress.normalizeIpv4String(ip) ?: return
-    if (!LanAddress.isLocalLanIpv4(normalized)) return
-    val knownId = ServerPrefs(ctx).knownTvIdentity ?: return
-    val now = System.currentTimeMillis()
-    val prev = lastRejectedScanAtMs.get()
-    if (now - prev < 3000L || !lastRejectedScanAtMs.compareAndSet(prev, now)) return
-    lanProbeExecutor.execute {
-      runCatching {
-        val direct = TvLanScanner.inspectHost(normalized, timeoutMs = 800)
-        val sightings = if (direct?.identity != null) {
-          listOf(direct)
-        } else {
-          TvLanScanner.scan(ctx, timeoutMs = 1500, candidateIps = listOf(normalized))
-        }
-        val resolved = TvLanDiscovery.resolveMovedTvIp(sightings, knownId, ServerPrefs(ctx).allowedIp)
-        if (resolved == normalized) {
-          recognizedTvIp = normalized
-          core.clearError()
-          notifyChanged()
-        }
-      }
-    }
   }
 
   fun addListener(l: (ServerSnapshot) -> Unit) { listeners.add(l) }

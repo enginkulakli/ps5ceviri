@@ -14,6 +14,14 @@ class ServerPrefs(context: Context) {
     get() = sp.getString("allowed_ip", null)
     set(v) = sp.edit().putString("allowed_ip", v).apply()
 
+  var manualTv: Boolean
+    get() = sp.getBoolean("manual_tv", false)
+    set(value) = sp.edit().putBoolean("manual_tv", value).apply()
+
+  var selectedTv: String?
+    get() = sp.getString("selected_tv", null)
+    set(value) = sp.edit().putString("selected_tv", value).apply()
+
   /** True while the user wants the server running (cleared by an explicit stop). */
   var shouldRun: Boolean
     get() = sp.getBoolean("should_run", false)
