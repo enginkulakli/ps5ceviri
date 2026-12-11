@@ -139,8 +139,11 @@ jobs:
           def metadata(path):
               line = pathlib.Path(path + ".badging").read_text().splitlines()[0]
               fields = dict(re.findall(r"(\w+)='([^']*)'", line))
-              certs = sorted(re.findall(r"^Signer #\d+ certificate SHA-256 digest: ([0-9a-fA-F]+)$",
+                        certs = sorted(d.lower() for d in re.findall(
+                  r"^Signer #\d+ certificate SHA-256 digest:\s*([0-9a-fA-F]{64})[ \t\r]*$",
                   pathlib.Path(path + ".signers").read_text(), re.M))
+              if not certs:
+                  print(pathlib.Path(path + ".signers").read_text())
               assert certs, "Missing signer digest"
               return fields, certs
           old, new = sys.argv[1:]
