@@ -34,6 +34,8 @@ final class TvPeerAccess {
         this.manualAddress = manualAddress;
     }
 
+    synchronized String selectedVerifiedAddress() { return addresses.get(selected); }
+
     synchronized String effectiveAddress() { return manual ? manualAddress : addresses.get(selected); }
 
     synchronized boolean admit(String address, long now) {

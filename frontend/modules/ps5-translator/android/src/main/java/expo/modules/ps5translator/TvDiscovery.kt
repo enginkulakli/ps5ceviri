@@ -28,6 +28,8 @@ internal class TvDiscovery(
 ) {
   private val store = AndroidTvDiscoveryStore(context.applicationContext)
   fun pairedIds() = store.pairedIds()
+  fun lastKnownAddress(selected: String?): String? =
+    (selected ?: pairedIds().singleOrNull())?.let(store::readVerifiedAddress)
 
   private val core = TvDiscoveryCore(
     store = store,

@@ -17,6 +17,12 @@ object ServerController {
   @Volatile private var appContext: Context? = null
   private val peerLock = Any()
   private val access = TvPeerAccess()
+  private var keepConnectedIp: String? = null
+  private val scanner = java.util.concurrent.Executors.newSingleThreadExecutor()
+  @Volatile internal var lastKnownTvIp: String? = null
+    private set
+  @Volatile internal var verifiedTvIp: String? = null
+    private set
   @Volatile private var discoverySubtitlePort: Int = -1
   private val listeners = CopyOnWriteArraySet<(ServerSnapshot) -> Unit>()
 
@@ -28,8 +34,29 @@ object ServerController {
   val core = SubtitleServerCore(
     onChange = { snap -> listeners.forEach { l -> runCatching { l(snap) } } },
     strictFilter = true,
+    onClientRejected = { ip ->
+      if (LanAddress.isLocalLanIpv4(ip)) showIncomingCandidate(ip)
+    },
     authenticatedPeer = { ip -> access.admit(ip, android.os.SystemClock.elapsedRealtime()) },
   )
+
+  private fun showIncomingCandidate(ip: String) {
+    core.showCandidate(ip)
+  }
+
+  private fun scanForDisplay(context: Context, epoch: Long) {
+    val prefs = ServerPrefs(context)
+    val known = prefs.knownTvIdentity
+    val previous = prefs.allowedIp
+    scanner.execute {
+      val found = runCatching { TvLanScanner.scan(context, 1500, listOfNotNull(previous)) }.getOrNull() ?: return@execute
+      val address = expo.modules.ps5translator.core.TvLanDiscovery.resolveMovedTvIp(found, known, previous)
+        ?: found.singleOrNull()?.ip ?: return@execute
+      synchronized(peerLock) {
+        if (epoch == access.epoch() && core.snapshot().candidateIp == null) core.showCandidate(address)
+      }
+    }
+  }
 
   internal fun attachContext(context: Context) {
     synchronized(peerLock) {
@@ -41,15 +68,21 @@ object ServerController {
 
   private fun applyFilter(prefs: ServerPrefs, invalidateClients: Boolean = false) {
     access.configure(prefs.selectedTv, prefs.manualTv, prefs.allowedIp)
-    core.setAllowedIp(access.effectiveAddress(), invalidateClients)
+    verifiedTvIp = access.selectedVerifiedAddress()
+    lastKnownTvIp = verifiedTvIp ?: discovery?.lastKnownAddress(prefs.selectedTv) ?: prefs.allowedIp
+    if (verifiedTvIp != null || prefs.manualTv || invalidateClients) keepConnectedIp = null
+    core.setAllowedIp(access.effectiveAddress(), invalidateClients, keepConnectedIp)
   }
 
   fun configure(context: Context, manual: Boolean, ip: String?) = synchronized(peerLock) {
     val prefs = ServerPrefs(context)
     val changed = prefs.manualTv != manual
+    // Keep only the socket previously admitted by the explicit manual rule.
+    // A new socket, even at the same address, must pass the automatic HMAC gate.
+    if (changed && !manual) keepConnectedIp = prefs.allowedIp
     prefs.manualTv = manual
     if (manual) prefs.allowedIp = ip?.let { LanAddress.normalizeIpv4String(it) }
-    applyFilter(prefs, changed)
+    applyFilter(prefs)
   }
 
   fun selectTv(context: Context, id: String) = synchronized(peerLock) {
@@ -92,9 +125,13 @@ object ServerController {
         it.message ?: "Otomatik TV keşfi açılamadı. Manuel bağlantı kullanılabilir."
       }
       if (err == null) {
-        discovery = candidate
+        synchronized(peerLock) {
+          discovery = candidate
+          applyFilter(ServerPrefs(context))
+        }
         discoverySubtitlePort = port
         discoveryError = null
+        scanForDisplay(context.applicationContext, epoch)
         notifyChanged()
         return true
       }
@@ -131,6 +168,8 @@ object ServerController {
     discoveryError = null
     synchronized(peerLock) {
       access.resetLan()
+      keepConnectedIp = null
+      core.showCandidate(null)
       appContext?.let { applyFilter(ServerPrefs(it)) }
     }
     previous?.shutdown()

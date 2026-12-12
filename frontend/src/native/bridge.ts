@@ -27,6 +27,9 @@ export type TvServerState = {
   running: boolean;
   port: number;
   allowedIp: string | null;
+  verifiedTvIp: string | null;
+  candidateIp: string | null;
+  lastKnownTvIp: string | null;
   localIp: string | null;
   wifiConnected: boolean;
   clientCount: number;

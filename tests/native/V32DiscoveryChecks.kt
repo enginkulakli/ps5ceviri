@@ -51,6 +51,7 @@ private fun waitUntil(timeoutMs: Long = 3000, predicate: () -> Boolean) {
 }
 
 fun checksV32Discovery() {
+  checkTvModeHandoff()
   // 1. Existing HMAC-SHA256 vector & tamper resistance
   val key = checkNotNull(DeviceDiscoveryProof.keyFromCode("0011-2233-4455-6677-8899-AABB-CCDD-EEFF"))
   val other = checkNotNull(DeviceDiscoveryProof.keyFromCode("11112233445566778899aabbccddeeff"))
@@ -267,4 +268,40 @@ fun checksV32Discovery() {
   } finally {
     discovery.shutdown()
   }
+}
+
+private fun checkTvModeHandoff() {
+  val ip = "127.0.0.1"
+  val port = freePort()
+  val grant = java.util.concurrent.atomic.AtomicBoolean(false)
+  var manual = true
+  val server = SubtitleServerCore(onChange = {}, strictFilter = true,
+    authenticatedPeer = { manual || grant.compareAndSet(true, false) })
+  server.setAllowedIp(ip)
+  check(server.start(port, ip) == null)
+  fun connect() = TestWsClient("ws://$ip:$port").also { it.connectBlocking(3, TimeUnit.SECONDS) }
+  try {
+    val existing = connect()
+    waitUntil { server.clientCount() == 1 }
+    manual = false
+    server.setAllowedIp(null, keepConnectedIp = ip)
+    check(server.clientCount() == 1 && server.snapshot().allowedIp == null)
+    server.send("manuel oturum sürüyor")
+    check(existing.awaitMessage().contains("manuel oturum sürüyor"))
+    val unverified = connect()
+    waitUntil { unverified.closedCode == 1008 }
+    check(server.clientCount() == 1)
+    existing.closeBlocking()
+    waitUntil { server.clientCount() == 0 }
+    grant.set(true)
+    server.setAllowedIp(ip)
+    val verified = connect()
+    waitUntil { server.clientCount() == 1 }
+    manual = true
+    server.setAllowedIp(ip)
+    check(server.clientCount() == 1)
+    server.setAllowedIp("192.168.1.4")
+    waitUntil { verified.closedCode != null }
+    check(server.clientCount() == 0)
+  } finally { server.stop() }
 }

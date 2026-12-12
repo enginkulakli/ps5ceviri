@@ -25,6 +25,7 @@ data class ServerSnapshot(
   val lastErrorAtMs: Long,
   val startedAtMs: Long,
   val revision: Long = 0,
+  val candidateIp: String? = null,
 )
 
 enum class SendStatus { SENT, DUPLICATE, NO_CLIENTS, NOT_RUNNING }
@@ -79,12 +80,13 @@ class SubtitleServerCore(
   private var startedAtMs = 0L
   private var running = false
 
+  private var candidateIp: String? = null
   private var revision = 0L
 
   fun snapshot(): ServerSnapshot = synchronized(lock) {
     ServerSnapshot(
       running, port, allowedIp, clients.values.toList(), lastSentText, lastSentAtMs, lastSentClients,
-      sentCount, rejectedCount, lastError, lastErrorAtMs, startedAtMs, ++revision,
+      sentCount, rejectedCount, lastError, lastErrorAtMs, startedAtMs, ++revision, candidateIp,
     )
   }
 
@@ -108,12 +110,20 @@ class SubtitleServerCore(
     if (changed) emit()
   }
 
-  fun setAllowedIp(ip: String?, invalidateClients: Boolean = false) {
+  fun showCandidate(ip: String?) {
+    synchronized(lock) {
+      if (candidateIp == ip) return
+      candidateIp = ip
+    }
+    emit()
+  }
+
+  fun setAllowedIp(ip: String?, invalidateClients: Boolean = false, keepConnectedIp: String? = null) {
     val trimmed = ip?.trim()?.takeIf { it.isNotEmpty() }
     val next = trimmed?.let { LanAddress.normalizeIpv4String(it) ?: it }
     val removed = synchronized(lock) {
       allowedIp = next
-      clients.keys.filter { strictFilter && (invalidateClients || addr(it) != next) }.also { stale ->
+      clients.keys.filter { strictFilter && (invalidateClients || addr(it) != (next ?: keepConnectedIp)) }.also { stale ->
         stale.forEach { clients.remove(it); overlayClients.remove(it); version2Clients.remove(it) }
       }
     }
@@ -322,19 +332,17 @@ class SubtitleServerCore(
         runCatching { onClientRejected(ip) }
         return
       }
-      val stale: List<WebSocket>
-      synchronized(lock) {
+      val stale = synchronized(lock) {
         if (strictFilter && (ip != allowedIp || !authenticatedPeer(ip))) {
           rejectedCount++
-          conn.close(1008, "TV address unverified")
-          return
+          return@synchronized null
         }
-        stale = clients.keys.filter { addr(it) == ip && it != conn }
+        val duplicates = clients.keys.filter { addr(it) == ip && it != conn }
         if (server !== this || !running) {
           conn.close(1000, "server is stopping")
           return
         }
-        stale.forEach {
+        duplicates.forEach {
           clients.remove(it)
           version2Clients.remove(it)
           overlayClients.remove(it)
@@ -346,6 +354,13 @@ class SubtitleServerCore(
         if (!replay.isNullOrEmpty() && remaining > 0) {
           runCatching { conn.send(SubtitleMessage.encode(replay, remaining)) }
         }
+        duplicates
+      }
+      if (stale == null) {
+        conn.close(1008, "TV address unverified")
+        runCatching { onClientRejected(ip) }
+        emit()
+        return
       }
       stale.forEach { try { it.close(1000, "replaced by new connection") } catch (_: Throwable) {} }
       runCatching { onClientConnected(ip) }

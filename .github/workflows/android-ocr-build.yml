@@ -115,7 +115,7 @@ jobs:
           logging=$(find "$compiler" -maxdepth 1 -name 'slf4j-api-*.jar' -print -quit)
           test -f "$socket" && test -f "$stdlib" && test -f "$logging"
           KOTLIN_COMPILER_DIR="$compiler" NATIVE_TEST_CLASSPATH="$stdlib:$socket:$logging" bash tests/native/run_core_checks.sh
-      - name: Verify ARM64 APK and upgrade signature against 4.1.0
+      - name: Verify ARM64 APK and upgrade signature against build 13
         if: github.ref == 'refs/heads/fix/v4.1.1-network-discovery'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -123,8 +123,8 @@ jobs:
           set -euo pipefail
           baseline="$RUNNER_TEMP/baseline"
           mkdir -p "$baseline"
-          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16100568992/zip" > "$baseline.zip"
-          echo "c2dc4324955a94be0aa6c1f727b544529f7874b80fb9ce0f4f1323634f411361  $baseline.zip" | sha256sum -c -
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16591436487/zip" > "$baseline.zip"
+          echo "c0beeebfca7947920dbef1981b519a46b915deb27d7826ed6f577850314b6b52  $baseline.zip" | sha256sum -c -
           unzip -q "$baseline.zip" -d "$baseline"
           old=$(find "$baseline" -type f -name '*.apk' -print -quit)
           apk=frontend/android/app/build/outputs/apk/release/app-release.apk
@@ -142,8 +142,8 @@ jobs:
               return dict(re.findall(r"(\w+)='([^']*)'", line))
           old, new = sys.argv[1:]
           a, b = metadata(old), metadata(new)
-          assert (a["versionName"], a["versionCode"]) == ("4.1.0", "12"), a
-          assert (b["versionName"], b["versionCode"]) == ("4.1.1", "13"), b
+          assert (a["versionName"], a["versionCode"]) == ("4.1.1", "13"), a
+          assert (b["versionName"], b["versionCode"]) == ("4.1.1", "14"), b
           assert a["name"] == b["name"], "Package changed"
           with zipfile.ZipFile(new) as apk:
               assert {p.split("/")[1] for p in apk.namelist() if p.startswith("lib/") and p.endswith(".so")} == {"arm64-v8a"}

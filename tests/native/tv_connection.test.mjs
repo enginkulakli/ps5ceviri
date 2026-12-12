@@ -2,12 +2,19 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { displayedTvAddress, newestSnapshot } from "../../frontend/src/tv/tvConnection.ts";
 
-test("Only the effective native address appears in automatic mode", () => {
+test("Show the connected peer, LAN candidate or saved address without treating them as verified", () => {
   const saved = "192.168.1.8";
-  assert.equal(displayedTvAddress(false, null, saved), "");
-  assert.equal(displayedTvAddress(false, "192.", saved, "192.168.1.4"), "192.168.1.4");
-  assert.equal(displayedTvAddress(true, "192.", saved, "192.168.1.4"), "192.");
-  assert.equal(displayedTvAddress(true, null, saved), saved);
+  const moved = "192.168.1.4";
+  const state = { clientIps: [], verifiedTvIp: null, candidateIp: null, lastKnownTvIp: null };
+  const show = (values, manual = false, draft = null) => displayedTvAddress(manual, draft, saved, { ...state, ...values });
+  assert.deepEqual(show({}), { value: saved, label: "Kayıtlı TV adresi · doğrulama bekleniyor" });
+  assert.equal(show({ lastKnownTvIp: moved }).value, moved);
+  assert.equal(show({ candidateIp: moved }).value, moved);
+  assert.match(show({ candidateIp: moved }).label, /bekleniyor/);
+  assert.equal(show({ clientIps: [saved], candidateIp: moved }).value, saved);
+  assert.equal(show({ verifiedTvIp: moved, clientIps: [saved] }).value, moved);
+  assert.equal(show({ verifiedTvIp: moved }, true, "192.").value, "192.");
+  assert.equal(show({ verifiedTvIp: moved }, true).value, saved);
 });
 
 test("Late snapshots cannot overwrite a DHCP change or restore an expired LAN", () => {

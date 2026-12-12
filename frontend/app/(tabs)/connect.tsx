@@ -231,6 +231,7 @@ export default function ConnectScreen() {
     </View>
   );
 
+  const tvAddress = displayedTvAddress(settings.manualTv, tvIpDraft, settings.tvIp, tvServer.state);
   const tv = (
     <View style={wide ? { flex: 1 } : undefined}>
       <SectionTitle title="TV bağlantısı" subtitle="Samsung Tizen · WebSocket" />
@@ -243,11 +244,22 @@ export default function ConnectScreen() {
         <Text style={styles.meta}>Ağ: {wifi || "—"}</Text>
         {Platform.OS === "web" ? <Notice kind="info" text="Web önizlemede gösterilen IP sunucunun IP'sidir, TV erişemez. Gerçek yerel IP tablette görünür." /> : null}
         <Button label={settings.manualTv ? "Otomatik keşfe geç" : "Manuel IP kullan"} variant="secondary"
-          onPress={() => { setTvIpDraft(null); setTvIpErr(null); update({ manualTv: !settings.manualTv }); }} />
-        <Field editable={settings.manualTv} testID="tv-ip-input" label="TV IP adresi (sadece bu IP kabul edilir)" placeholder="TV adresi bekleniyor" keyboardType="numbers-and-punctuation" autoCapitalize="none"
-          value={displayedTvAddress(settings.manualTv, tvIpDraft, settings.tvIp, tvServer.state?.allowedIp)} error={tvIpErr}
+          onPress={() => {
+            setTvIpDraft(null);
+            setTvIpErr(null);
+            const current = tvServer.state;
+            const connectedIp = current?.clientIps.length === 1 ? current.clientIps[0] : null;
+            update(settings.manualTv ? { manualTv: false } : {
+              manualTv: true, tvIp: current?.verifiedTvIp || connectedIp || settings.tvIp,
+            });
+          }} />
+        <Field editable={settings.manualTv} testID="tv-ip-input" label={tvAddress.label} placeholder="TV adresi bekleniyor" keyboardType="numbers-and-punctuation" autoCapitalize="none"
+          value={tvAddress.value} error={tvIpErr}
           onChangeText={(v) => { setTvIpDraft(v); const t = v.trim(); if (!t || IP_RE.test(t)) { update({ tvIp: t }); setTvIpErr(null); } else setTvIpErr("Geçersiz IPv4 adresi (kaydedilmedi)"); }}
         />
+        {!settings.manualTv && !tvServer.state?.verifiedTvIp && (
+          <Text style={styles.meta}>Otomatik bağlantıyı doğrulamak için TV uygulamasında “Ağda Cihaz Bul”u seçin.</Text>
+        )}
         <Text style={styles.meta}>TV uygulaması şu adrese bağlanır: {wsUrl}</Text>
       </Card>
       <View style={{ height: space.md }} />

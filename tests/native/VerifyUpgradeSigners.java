@@ -29,8 +29,8 @@ public final class VerifyUpgradeSigners {
     public static void main(String[] args) throws Exception {
         List<String> previous = digests(args[0]);
         List<String> current = digests(args[1]);
-        System.out.println("4.1.0 signer SHA-256 " + previous);
-        System.out.println("4.1.1 signer SHA-256 " + current);
+        System.out.println("Previous APK signer SHA-256 " + previous);
+        System.out.println("Current APK signer SHA-256 " + current);
         if (!previous.equals(current)) throw new IllegalStateException("APK signer certificates differ");
     }
 }
