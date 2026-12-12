@@ -21,7 +21,7 @@ internal interface TvPairingStore {
   fun saveVerifiedAddress(id: String, address: String)
 }
 
-internal data class DiscoveryPeer(val id: String, val ip: String?)
+internal data class DiscoveryPeer(val id: String, val ip: String?, val numeric: Boolean = false)
 
 internal data class DiscoverySnapshot(
   val available: Boolean,
@@ -69,8 +69,9 @@ internal class TvDiscoveryCore(
     var sequence = ""
     var key: ByteArray? = null
     var enrollment = false
+    var pairing: TvPairingSession? = null
     var finished = false
-    fun live(now: Long) = !finished && now - opened < SESSION_TTL_MS
+    fun live(now: Long) = !finished && now - opened < (if (pairing != null) 185_000L else SESSION_TTL_MS)
   }
 
   @Synchronized
@@ -131,17 +132,24 @@ internal class TvDiscoveryCore(
     val candidate = sessions.entries
       .filter { (conn, exchange) ->
         conn.isOpen && synchronized(exchange) {
-          exchange.live(now) && exchange.enrollment && exchange.id == id && exchange.key == null
+          exchange.live(now) && exchange.enrollment && exchange.id == id && exchange.key == null && exchange.pairing?.ready != false
         }
       }
       .maxByOrNull { it.value.opened }
       ?: throw IllegalStateException("Bu TV’nin eşleştirme isteği sona erdi. TV’de yeniden arayın.")
-    val key = DeviceDiscoveryProof.keyFromCode(code)
-      ?: throw IllegalArgumentException("TV’deki 32 karakterli eşleştirme kodunu girin.")
     synchronized(candidate.value) {
       if (!candidate.key.isOpen || !candidate.value.live(clock()) || candidate.value.key != null) {
-        key.fill(0)
         throw IllegalStateException("Bu TV’nin eşleştirme isteği sona erdi.")
+      }
+      val pairing = candidate.value.pairing
+      val key = if (pairing == null) {
+        DeviceDiscoveryProof.keyFromCode(code) ?: throw IllegalArgumentException("TV’deki uzun kodu girin.")
+      } else {
+        try { pairing.approve(code) } catch (e: IllegalArgumentException) {
+          candidate.value.finished = true
+          candidate.key.close(CloseFrame.POLICY_VALIDATION)
+          throw e
+        }
       }
       challenge(candidate.key, candidate.value, key)
     }
@@ -158,8 +166,8 @@ internal class TvDiscoveryCore(
       .mapNotNull { (conn, exchange) ->
         if (!conn.isOpen) return@mapNotNull null
         synchronized(exchange) {
-          exchange.takeIf { it.live(now) && it.enrollment && it.id.isNotEmpty() && it.key == null }
-            ?.let { it.opened to DiscoveryPeer(it.id, it.address) }
+          exchange.takeIf { it.live(now) && it.enrollment && it.id.isNotEmpty() && it.key == null && it.pairing?.ready != false }
+            ?.let { it.opened to DiscoveryPeer(it.id, it.address, it.pairing != null) }
         }
       }
       .sortedByDescending { it.first }
@@ -281,7 +289,7 @@ internal class TvDiscoveryCore(
           when (packet["type"] as? String) {
             "discover" -> {
               val version = (packet["version"] as? Number)?.toInt()
-              require(exchange.sequence.isEmpty() && version == 1)
+              require(exchange.sequence.isEmpty() && (version == 1 || (version == 2 && packet["pair"] == true)))
               val tv = packet["tvId"] as? String ?: error("Missing tvId")
               val nonce = packet["nonce"] as? String ?: error("Missing nonce")
               require(DeviceDiscoveryProof.validId(tv) && DeviceDiscoveryProof.validId(nonce))
@@ -296,12 +304,27 @@ internal class TvDiscoveryCore(
                 subtitlePort,
               ).joinToString("|")
               exchange.enrollment = packet["pair"] as? Boolean ?: false
-              if (exchange.enrollment) {
+              if (version == 2) {
+                val commitment = packet["commit"] as? String ?: error("Missing commitment")
+                require(Regex("[0-9a-f]{64}").matches(commitment))
+                val pairing = TvPairingSession(commitment)
+                exchange.pairing = pairing
+                val serverNonce = exchange.sequence.split('|')[3]
+                conn.send("""{"type":"offer","serverId":"$identity","nonce":"$serverNonce","host":"${exchange.target}","port":$subtitlePort,"publicKey":"${pairing.publicKey}"}""")
+              } else if (exchange.enrollment) {
                 conn.send("{\"type\":\"pending\"}")
               } else {
                 val key = store.readKey(tv) ?: return conn.close(CloseFrame.POLICY_VALIDATION)
                 challenge(conn, exchange, key)
               }
+            }
+            "reveal" -> {
+              val pairing = requireNotNull(exchange.pairing)
+              require(exchange.key == null)
+              pairing.reveal(exchange.id, exchange.sequence.split('|')[2],
+                packet["publicKey"] as? String ?: error("Missing key"),
+                packet["salt"] as? String ?: error("Missing salt"), exchange.sequence)
+              conn.send("""{"type":"pending","version":2}""")
             }
             "authenticate" -> {
               val key = requireNotNull(exchange.key)
@@ -326,6 +349,7 @@ internal class TvDiscoveryCore(
           }
         }
       } catch (_: Exception) {
+        synchronized(exchange) { exchange.finished = true }
         conn.close(CloseFrame.POLICY_VALIDATION)
       }
     }

@@ -55,7 +55,7 @@ internal class TvDiscovery(
       putBoolean("available", snap.available)
       putString("error", snap.error)
       val waiting = snap.waiting.map { peer ->
-        Bundle().apply { putString("id", peer.id); putString("ip", peer.ip) }
+        Bundle().apply { putString("id", peer.id); putString("ip", peer.ip); putBoolean("numeric", peer.numeric) }
       }
       putParcelableArrayList("waiting", ArrayList(waiting))
       val paired = snap.paired.map { peer ->

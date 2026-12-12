@@ -106,6 +106,13 @@ jobs:
             fi
             sleep 15
           done
+      - name: Check out the companion Samsung TV client for interoperability tests
+        uses: actions/checkout@v4
+        with:
+          repository: enginkulakli/-eviri
+          ref: 0f5902ffe1b15ec6f58e9d2a8ba8a978df524d6f
+          path: companion-tv
+          persist-credentials: false
       - name: Verify OCR modes, region geometry, LAN proofs, and saved consoles
         run: |
           compiler=$(find "${GRADLE_USER_HOME:-$HOME/.gradle}/wrapper/dists" -type f -name 'kotlin-compiler-embeddable-*.jar' -printf '%h\n' -quit)
@@ -113,9 +120,10 @@ jobs:
           socket=$(find "$cache/org.java-websocket/Java-WebSocket/1.6.0" -type f -name 'Java-WebSocket-1.6.0.jar' -print -quit)
           stdlib=$(find "$compiler" -maxdepth 1 -name 'kotlin-stdlib-*.jar' -print -quit)
           logging=$(find "$compiler" -maxdepth 1 -name 'slf4j-api-*.jar' -print -quit)
-          test -f "$socket" && test -f "$stdlib" && test -f "$logging"
-          KOTLIN_COMPILER_DIR="$compiler" NATIVE_TEST_CLASSPATH="$stdlib:$socket:$logging" bash tests/native/run_core_checks.sh
-      - name: Verify ARM64 APK and upgrade signature against build 13
+          curve=$(find "$cache/org.whispersystems/curve25519-java/0.5.0" -name "*.jar" -print -quit)
+          test -f "$curve" && test -f "$socket" && test -f "$stdlib" && test -f "$logging"
+          TIZEN_INTEROP_TEST="$GITHUB_WORKSPACE/companion-tv/tests/android-interop.cjs" KOTLIN_COMPILER_DIR="$compiler" NATIVE_TEST_CLASSPATH="$stdlib:$socket:$logging:$curve" bash tests/native/run_core_checks.sh
+      - name: Verify ARM64 APK and upgrade signature against build 14
         if: github.ref == 'refs/heads/fix/v4.1.1-network-discovery'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -123,8 +131,8 @@ jobs:
           set -euo pipefail
           baseline="$RUNNER_TEMP/baseline"
           mkdir -p "$baseline"
-          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16591436487/zip" > "$baseline.zip"
-          echo "c0beeebfca7947920dbef1981b519a46b915deb27d7826ed6f577850314b6b52  $baseline.zip" | sha256sum -c -
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16639458996/zip" > "$baseline.zip"
+          echo "83f77e066a8f0e6e0c3d668ffa36bb3a71f62988ed465f552be7d24828263e48  $baseline.zip" | sha256sum -c -
           unzip -q "$baseline.zip" -d "$baseline"
           old=$(find "$baseline" -type f -name '*.apk' -print -quit)
           apk=frontend/android/app/build/outputs/apk/release/app-release.apk
@@ -142,8 +150,8 @@ jobs:
               return dict(re.findall(r"(\w+)='([^']*)'", line))
           old, new = sys.argv[1:]
           a, b = metadata(old), metadata(new)
-          assert (a["versionName"], a["versionCode"]) == ("4.1.1", "13"), a
-          assert (b["versionName"], b["versionCode"]) == ("4.1.1", "14"), b
+          assert (a["versionName"], a["versionCode"]) == ("4.1.1", "14"), a
+          assert (b["versionName"], b["versionCode"]) == ("4.1.2", "15"), b
           assert a["name"] == b["name"], "Package changed"
           with zipfile.ZipFile(new) as apk:
               assert {p.split("/")[1] for p in apk.namelist() if p.startswith("lib/") and p.endswith(".so")} == {"arm64-v8a"}

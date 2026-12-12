@@ -47,7 +47,7 @@ export type TvServerState = {
 export type TvDiscoveryState = {
   available: boolean;
   error: string | null;
-  waiting: Array<{ id: string; ip: string }>;
+  waiting: Array<{ id: string; ip: string; numeric?: boolean }>;
   paired: Array<{ id: string; ip: string | null }>;
 };
 

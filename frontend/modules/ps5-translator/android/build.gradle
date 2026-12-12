@@ -26,6 +26,7 @@ android {
 }
 
 dependencies {
+  implementation "org.whispersystems:curve25519-java:0.5.0"
   // Existing TV WebSocket server, unchanged.
   implementation "org.java-websocket:Java-WebSocket:1.6.0"
   // On-device Latin-script text recognition. No image upload required.

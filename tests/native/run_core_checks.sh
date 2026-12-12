@@ -17,7 +17,7 @@ done
 
 java -cp "$KOTLIN_COMPILER_DIR/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler \
   -no-stdlib -no-reflect -classpath "$NATIVE_TEST_CLASSPATH" -d "$build_dir/harness.jar" \
-  "$core"/*.kt tests/native/{Harness,StabilityChecks,SmartOverlayChecks,V32SubtitleChecks,V32FullScreenChecks,V32DiscoveryChecks,V321LatencyComparison,V322PhoneChecks,V41SmartTranslationChecks}.kt
+  "$core"/*.kt tests/native/{Harness,PairingInterop,StabilityChecks,SmartOverlayChecks,V32SubtitleChecks,V32FullScreenChecks,V32DiscoveryChecks,V321LatencyComparison,V322PhoneChecks,V41SmartTranslationChecks}.kt
 printf 'QUIT\n' | java -cp "$build_dir/harness.jar:$NATIVE_TEST_CLASSPATH" HarnessKt
 java -cp "$build_dir/harness.jar:$NATIVE_TEST_CLASSPATH" V321LatencyComparisonKt
 java -cp "$build_dir/harness.jar:$NATIVE_TEST_CLASSPATH" V322PhoneChecksKt
@@ -25,3 +25,7 @@ java -cp "$build_dir/harness.jar:$NATIVE_TEST_CLASSPATH" V41SmartTranslationChec
 node --test tests/native/*.test.mjs
 python3 -m unittest tests/native/test_auto_ip_discovery.py
 python3 -m unittest tests/native/test_v41_smart_translation.py
+
+if [[ -n "${TIZEN_INTEROP_TEST:-}" ]]; then
+  node "$TIZEN_INTEROP_TEST" "$build_dir/harness.jar:$NATIVE_TEST_CLASSPATH"
+fi

@@ -151,9 +151,10 @@ export function TvServerPanel({ idPrefix, showManual = true }: { idPrefix: strin
                 onPress={() => { setPairingId(tv.id); setPairingCode(""); setPairingStatus(null); }} />
               {pairingId === tv.id ? (
                 <>
-                  <Field label="TV’deki eşleştirme kodu" value={pairingCode} onChangeText={setPairingCode}
+                  <Field label="TV’deki eşleştirme kodu" value={pairingCode} onChangeText={value => setPairingCode(tv.numeric ? value.replace(/[^0-9]/g, "") : value)}
+                    keyboardType={tv.numeric ? "number-pad" : "default"} maxLength={tv.numeric ? 6 : 48}
                     autoCapitalize="none" autoCorrect={false} secureTextEntry />
-                  <Button label="TV’yi eşleştir" loading={pairingBusy} disabled={pairingBusy || !pairingCode}
+                  <Button label="TV’yi eşleştir" loading={pairingBusy} disabled={pairingBusy || (tv.numeric ? pairingCode.length !== 6 : !pairingCode)}
                     onPress={() => void pair(tv.id)} />
                 </>
               ) : null}

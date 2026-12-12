@@ -51,6 +51,7 @@ private fun waitUntil(timeoutMs: Long = 3000, predicate: () -> Boolean) {
 }
 
 fun checksV32Discovery() {
+  checkShortPairing()
   checkTvModeHandoff()
   // 1. Existing HMAC-SHA256 vector & tamper resistance
   val key = checkNotNull(DeviceDiscoveryProof.keyFromCode("0011-2233-4455-6677-8899-AABB-CCDD-EEFF"))
@@ -304,4 +305,39 @@ private fun checkTvModeHandoff() {
     waitUntil { verified.closedCode != null }
     check(server.clientCount() == 0)
   } finally { server.stop() }
+}
+
+private fun checkShortPairing() {
+  val curve = org.whispersystems.curve25519.Curve25519.getInstance("java")
+  val tv = curve.generateKeyPair()
+  fun hex(bytes: ByteArray) = bytes.joinToString("") { "%02x".format(it.toInt() and 255) }
+  val publicKey = hex(tv.publicKey)
+  val id = DeviceDiscoveryProof.randomId()
+  val nonce = DeviceDiscoveryProof.randomId()
+  val salt = DeviceDiscoveryProof.randomId()
+  val commitment = hex(java.security.MessageDigest.getInstance("SHA-256")
+    .digest("ps5-tv-pair-v2|$id|$nonce|$publicKey|$salt".toByteArray()))
+  val session = expo.modules.ps5translator.core.TvPairingSession(commitment)
+  val sequence = "server|$id|$nonce|serverNonce|192.168.1.3|8787"
+  check(runCatching { session.reveal(id, nonce, publicKey, "0".repeat(32), sequence) }.isFailure)
+  session.reveal(id, nonce, publicKey, salt, sequence)
+  val serverKey = session.publicKey.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+  val shared = curve.calculateAgreement(serverKey, tv.privateKey)
+  val ctx = "$sequence|$commitment|${session.publicKey}|$publicKey|$salt"
+  val code = (DeviceDiscoveryProof.sign(shared,"pair-code",ctx).take(12).toLong(16) % 1000000).toString().padStart(6,'0')
+  check(hex(session.approve(code)) == DeviceDiscoveryProof.sign(shared,"pair-key",ctx).take(32))
+  check(runCatching { session.approve(code) }.isFailure)
+}
+
+fun runPairingInteropServer() {
+  val core = TvDiscoveryCore(MemoryPairingStore(), 8787, discoveryPort = 0)
+  check(core.start() == null)
+  println(core.boundPort())
+  try {
+    generateSequence(::readLine).forEach { code ->
+      val tv = core.snapshot().waiting.single()
+      check(tv.numeric)
+      try { core.approve(tv.id, code) } catch (_: IllegalArgumentException) { /* The wrong-code test. */ }
+    }
+  } finally { core.shutdown() }
 }
