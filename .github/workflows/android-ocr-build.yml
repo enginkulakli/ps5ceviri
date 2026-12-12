@@ -131,31 +131,23 @@ jobs:
           tools="$ANDROID_HOME/build-tools/37.0.0"
           for file in "$old" "$apk"; do
             unzip -tq "$file" > /dev/null
-            "$tools/apksigner" verify --verbose --print-certs "$file" > "$file.signers"
+            "$tools/apksigner" verify --verbose "$file"
             "$tools/aapt" dump badging "$file" > "$file.badging"
           done
+          java --class-path "$tools/lib/apksigner.jar" tests/native/VerifyUpgradeSigners.java "$old" "$apk"
           python3 - "$old" "$apk" <<'PYVERIFY'
           import hashlib, pathlib, re, sys, zipfile
           def metadata(path):
               line = pathlib.Path(path + ".badging").read_text().splitlines()[0]
-              fields = dict(re.findall(r"(\w+)='([^']*)'", line))
-                        certs = sorted(d.lower() for d in re.findall(
-                  r"^Signer #\d+ certificate SHA-256 digest:\s*([0-9a-fA-F]{64})[ \t\r]*$",
-                  pathlib.Path(path + ".signers").read_text(), re.M))
-              if not certs:
-                  print(pathlib.Path(path + ".signers").read_text())
-              assert certs, "Missing signer digest"
-              return fields, certs
+              return dict(re.findall(r"(\w+)='([^']*)'", line))
           old, new = sys.argv[1:]
-          a, ca = metadata(old)
-          b, cb = metadata(new)
+          a, b = metadata(old), metadata(new)
           assert (a["versionName"], a["versionCode"]) == ("4.1.0", "12"), a
           assert (b["versionName"], b["versionCode"]) == ("4.1.1", "13"), b
-          assert a["name"] == b["name"] and ca == cb, "Package or signer changed"
+          assert a["name"] == b["name"], "Package changed"
           with zipfile.ZipFile(new) as apk:
               assert {p.split("/")[1] for p in apk.namelist() if p.startswith("lib/") and p.endswith(".so")} == {"arm64-v8a"}
           print("Package", b["name"], "version", b["versionName"], b["versionCode"])
-          print("4.1.0 signer", ca, "4.1.1 signer", cb)
           print("APK SHA-256", hashlib.sha256(pathlib.Path(new).read_bytes()).hexdigest())
           PYVERIFY
       - uses: actions/upload-artifact@v4
