@@ -11,7 +11,8 @@ const RemotePlayContext = createContext<{
   busy: boolean;
   error: string | null;
   toggle: () => Promise<void>;
-  discoverConsoles: () => Promise<void>;
+  discoverConsoles: () => Promise<string>;
+  discoveryLog: string;
   discoveryError: string | null;
 } | null>(null);
 
@@ -25,7 +26,8 @@ export function RemotePlayProvider({ children }: { children: ReactNode }) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [discoveryError, setDiscoveryError] = useState<string | null>(null);
-  const discovery = useRef<Promise<void> | null>(null);
+  const [discoveryLog, setDiscoveryLog] = useState("");
+  const discovery = useRef<Promise<string> | null>(null);
   const latest = useRef(settings);
   latest.current = settings;
   const hasSavedConsoles = settings.consoles.some(console => console.registered);
@@ -92,20 +94,26 @@ export function RemotePlayProvider({ children }: { children: ReactNode }) {
   const discoverConsoles = useCallback(() => {
     if (discovery.current) return discovery.current;
     const bridge = nativeModule;
-    if (!bridge || !hasNative("discoverConsoles") || !hasNative("getConsolePairing")) return Promise.resolve();
+    if (!bridge || !hasNative("discoverConsoles") || !hasNative("getConsolePairing")) return Promise.reject(new Error("PS5 keşfi kullanılamıyor."));
     setDiscoveryError(null);
     discovery.current = (async () => {
       const before = latest.current;
-      const previous = before.consoles.find(console => console.id === before.selectedConsoleId)?.host;
+      const selected = before.consoles.find(console => console.id === before.selectedConsoleId);
       const network = await bridge.getDiscoveryNetwork();
-      const found = await bridge.discoverConsoles(1400, previous ?? null);
-      if (!found.length) throw new Error("Ağda PS5 bulunamadı. Konsolun açık ve aynı yerel ağda olduğunu kontrol edin.");
+      const { consoles: found, log, summary } = await bridge.discoverConsoles(2600, selected?.host ?? null, selected?.identity ?? null);
+      setDiscoveryLog(log);
+      if (!found.length) throw new Error(summary);
       const identities = [...new Set(found.flatMap(console => console.identity ? [console.identity] : []))];
       const results = await Promise.allSettled(identities.map(identity => bridge.getConsolePairing("mac-" + identity)));
       const pairings = results.flatMap(result => result.status === "fulfilled" ? [result.value] : []);
-      if (!network || await bridge.getDiscoveryNetwork() !== network) return;
+      if (!network || await bridge.getDiscoveryNetwork() !== network) {
+        const reason = "Ağ değişti. PS5 keşfini yeniden başlatın.";
+        setDiscoveryLog(log + "\n" + reason);
+        throw new Error(reason);
+      }
       update(current => current.consoles === before.consoles && current.selectedConsoleId === before.selectedConsoleId
         ? applyConsoleDiscovery(current, found, pairings) : null);
+      return summary;
     })().catch(cause => {
       setDiscoveryError(cause instanceof Error ? cause.message : "PS5 ağ araması tamamlanamadı.");
       throw cause;
@@ -149,7 +157,7 @@ export function RemotePlayProvider({ children }: { children: ReactNode }) {
     }
   };
 
-  return <RemotePlayContext.Provider value={{ status, busy, error, toggle, discoverConsoles, discoveryError }}>{children}</RemotePlayContext.Provider>;
+  return <RemotePlayContext.Provider value={{ status, busy, error, toggle, discoverConsoles, discoveryError, discoveryLog }}>{children}</RemotePlayContext.Provider>;
 }
 
 export function useRemotePlay() {

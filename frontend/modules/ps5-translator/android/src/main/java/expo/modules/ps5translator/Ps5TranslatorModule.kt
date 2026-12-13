@@ -326,15 +326,26 @@ class Ps5TranslatorModule : Module() {
       NetworkUtils.lan(context)?.let { "${it.network.networkHandle}/${it.address.hostAddress}/${it.prefix}" }
     }
 
-    AsyncFunction("discoverConsoles") { timeoutMs: Int, previous: String? ->
-      ArrayList(ConsoleDiscovery.scan(context, timeoutMs, previous).map { console ->
+    AsyncFunction("discoverConsoles") { timeoutMs: Int, previous: String?, identity: String? ->
+      val result = ConsoleDiscovery.inspect(context, timeoutMs, previous, identity)
+      val consoles = result.consoles.map { console ->
         Bundle().apply {
           putString("name", console.name)
           putString("host", console.host)
           putString("identity", console.identity)
           putString("state", if (console.standby) "standby" else "ready")
         }
-      })
+      }
+      Bundle().apply {
+        putParcelableArrayList("consoles", ArrayList(consoles))
+        putString("log", result.log)
+        putString("summary", result.summary)
+      }
+    }
+
+    AsyncFunction("copyConsoleDiscoveryLog") { text: String ->
+      val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+      clipboard.setPrimaryClip(android.content.ClipData.newPlainText("PS5 Keşif Günlüğü", text))
     }
 
     // Temporary real-video path: open a separately installed Chiaki client.

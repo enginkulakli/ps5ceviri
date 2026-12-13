@@ -32,7 +32,8 @@ export default function ConnectScreen() {
   const { width } = useWindowDimensions();
   const wide = width >= 900;
   const { settings, ready, update } = useSettings();
-  const { status, discoverConsoles, discoveryError } = useRemotePlay();
+  const { status, discoverConsoles, discoveryError, discoveryLog } = useRemotePlay();
+  const [showDiscoveryLog, setShowDiscoveryLog] = useState(false);
   const operation = useRef(false);
 
   const [tabletIp, setTabletIp] = useState<string | null>(null);
@@ -112,8 +113,7 @@ export default function ConnectScreen() {
   };
 
   const discover = useCallback(() => needNative("discover", setPsMsg, async () => {
-    await discoverConsoles();
-    return "Ağdaki PS5 kayıtları güncellendi.";
+    return await discoverConsoles();
   }, "discoverConsoles"), [discoverConsoles, needNative]);
 
   const hasSavedConsoles = settings.consoles.some(console => console.registered);
@@ -150,6 +150,17 @@ export default function ConnectScreen() {
         </View>
         <Button testID="discover-consoles-button" label="Ağda konsol bul" icon="search-outline" variant="secondary"
           loading={busy === "discover"} disabled={busy !== null} onPress={discover} />
+        {discoveryError ? <Notice kind="warning" text={discoveryError} testID="ps5-discovery-message" /> : null}
+        <Button label={showDiscoveryLog ? "PS5 Keşif Günlüğünü kapat" : "PS5 Keşif Günlüğü"}
+          variant="secondary" onPress={() => setShowDiscoveryLog(value => !value)} />
+        {showDiscoveryLog ? <View style={{ gap: space.sm }}>
+          <Text selectable style={styles.meta}>{discoveryLog || "Günlük için Ağda konsol bul’a dokunun."}</Text>
+          <Button label="Günlüğü kopyala" variant="secondary" disabled={!discoveryLog}
+            onPress={() => needNative("copyLog", setPsMsg, async () => {
+              await nativeModule!.copyConsoleDiscoveryLog(discoveryLog);
+              return "PS5 keşif günlüğü kopyalandı.";
+            }, "copyConsoleDiscoveryLog")} />
+        </View> : null}
         <View style={styles.divider} />
         <Text style={styles.label}>Manuel ekle</Text>
         <Field testID="console-name-input" label="Ad" placeholder="Salon PS5" value={name} onChangeText={setName} />
@@ -225,8 +236,7 @@ export default function ConnectScreen() {
             }));
             return "Eşleştirme tamamlandı. Durum sekmesinden çeviriyi başlatabilirsiniz.";
           }, "registerConsole")} />
-        {psMsg ? <Notice kind={psMsg.kind} text={psMsg.text} testID="ps5-message" /> :
-          discoveryError ? <Notice kind="warning" text={discoveryError} testID="ps5-discovery-message" /> : null}
+        {psMsg && psMsg.text !== discoveryError ? <Notice kind={psMsg.kind} text={psMsg.text} testID="ps5-message" /> : null}
       </Card>
     </View>
   );

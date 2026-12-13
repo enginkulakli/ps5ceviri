@@ -58,6 +58,44 @@ public final class Ps5DiscoveryChecks {
         System.out.println("DDP: occupied source ports, ephemeral fallback, overlapping scans, timeout and recovery passed");
     }
 
+    private static void checkMovedConsole() throws Exception {
+        Inet4Address tablet = (Inet4Address) InetAddress.getByName("127.0.0.10");
+        InetAddress moved = InetAddress.getByName("127.0.0.13");
+        ConsoleDdp.Log log = new ConsoleDdp.Log();
+        String[] discovered = {null};
+        try (DatagramSocket server = new DatagramSocket(9302, moved)) {
+            server.setSoTimeout(3000);
+            FutureTask<Void> console = new FutureTask<>(() -> {
+                DatagramPacket packet = new DatagramPacket(new byte[256], 256);
+                server.receive(packet); // only unicast to the new address reaches this socket
+                require(packet.getAddress().equals(tablet));
+                require(java.util.Arrays.equals(ConsoleDdp.QUERY,
+                    java.util.Arrays.copyOf(packet.getData(), packet.getLength())));
+                for (String msg : new String[]{"untrusted-payload",
+                        "HTTP/1.1 200 OK\ndevice-discovery-protocol-version:00030010\nhost-type:other\nhost-name:private-name"}) {
+                    byte[] bytes = msg.getBytes(StandardCharsets.US_ASCII);
+                    server.send(new DatagramPacket(bytes, bytes.length, packet.getSocketAddress()));
+                }
+                return null;
+            });
+            new Thread(console).start();
+            ConsoleDdp.scan(tablet, 28, "127.0.0.8", 1400, socket -> {},
+                (ip, msg) -> discovered[0] = ip, log, null);
+            console.get(3, TimeUnit.SECONDS);
+        }
+        require(moved.getHostAddress().equals(discovered[0]));
+        require(log.unicast == 12 && log.directed > 0 && log.broadcasts > 0);
+        require(log.broadcastAddresses.contains("127.0.0.15") && log.received == 2);
+        require(log.responders.contains("127.0.0.13") && log.rejected.size() == 1);
+        require(!log.describe().contains("private-name") && !log.describe().contains("untrusted-payload"));
+        ConsoleDdp.Log empty = new ConsoleDdp.Log();
+        ConsoleDdp.scan(tablet, 32, null, 80, socket -> {}, (ip, msg) -> {
+            throw new AssertionError("Unexpected peer");
+        }, empty, null);
+        require(empty.received == 0 && empty.timeouts > 0 && empty.unicast == 0);
+        System.out.println("DDP: moved .8 to .13, bounded unicast, broadcast sends, rejected datagram, empty scan and log privacy passed");
+    }
+
     public static void main(String[] args) throws Exception {
         String ready = "HTTP/1.1 200 OK\nhost-type:PS5\nhost-id:aabbccddeeff\nhost-name:Living room";
         require(!ConsoleDdp.parse(ready).standby);
@@ -91,6 +129,7 @@ public final class Ps5DiscoveryChecks {
             return;
         }
         checkSocketLifecycle(loopback);
+        checkMovedConsole();
         try (DatagramSocket server = new DatagramSocket(new InetSocketAddress(loopback, 9302))) {
             server.setSoTimeout(2000);
             FutureTask<Void> responder = new FutureTask<>(() -> {

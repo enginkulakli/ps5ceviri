@@ -6,7 +6,7 @@ import android.net.NetworkCapabilities
 import java.net.Inet4Address
 
 object NetworkUtils {
-  data class Lan(val network: android.net.Network, val address: Inet4Address, val prefix: Int)
+  data class Lan(val network: android.net.Network, val address: Inet4Address, val prefix: Int, val iface: String)
 
   @Suppress("DEPRECATION")
   fun lan(context: Context): Lan? {
@@ -15,9 +15,10 @@ object NetworkUtils {
       val caps = cm.getNetworkCapabilities(network) ?: continue
       if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue
       if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) && !caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) continue
-      val links = cm.getLinkProperties(network)?.linkAddresses.orEmpty()
+      val properties = cm.getLinkProperties(network) ?: continue
+      val links = properties.linkAddresses
       val link = links.firstOrNull { it.address is Inet4Address && !it.address.isLoopbackAddress } ?: continue
-      return Lan(network, link.address as Inet4Address, link.prefixLength)
+      return Lan(network, link.address as Inet4Address, link.prefixLength, properties.interfaceName ?: "—")
     }
     return null
   }

@@ -81,7 +81,8 @@ export interface Ps5TranslatorNativeModule {
   recognizeLatestScreen(): Promise<Array<{text: string; left: number; top: number; right: number; bottom: number}>>;
   openExternalRemotePlay(): Promise<boolean>;
   getDiscoveryNetwork(): Promise<string | null>;
-  discoverConsoles(timeoutMs: number, previous: string | null): Promise<DiscoveredConsole[]>;
+  discoverConsoles(timeoutMs: number, previous: string | null, identity: string | null): Promise<{ consoles: DiscoveredConsole[]; summary: string; log: string }>;
+  copyConsoleDiscoveryLog(text: string): Promise<void>;
   registerConsole(host: string, psnAccountIdBase64: string, pin: string): Promise<ConsolePairing>;
   getConsolePairing(reference: string): Promise<ConsolePairing>;
   getInstalledVersionName(): Promise<string | null>;

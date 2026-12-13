@@ -108,7 +108,7 @@ class RemotePlayService : Service() {
     val identity = status.consoleIdentity
     discoveryWorker.execute {
       val lan = NetworkUtils.lan(this)
-      val found = runCatching { ConsoleDiscovery.scan(this, 950, config.host) }.getOrDefault(emptyList())
+      val found = runCatching { ConsoleDiscovery.scan(this, 1800, config.host, identity) }.getOrDefault(emptyList())
       val candidate = if (identity != null) matchingConsoleAddress(found, identity, config.host)
         else found.firstOrNull { it.host == config.host }?.host
           ?: found.filter { !it.standby && it.identity != null }.singleOrNull()?.host
@@ -225,7 +225,7 @@ class RemotePlayService : Service() {
   private fun refreshConsoleAddress(config: RemotePlayOptions, identity: String?, token: Long) {
     discoveryWorker.execute {
       val lan = NetworkUtils.lan(this) ?: return@execute
-      val found = runCatching { ConsoleDiscovery.scan(this, 700, config.host) }.getOrNull() ?: return@execute
+      val found = runCatching { ConsoleDiscovery.scan(this, 950, config.host, identity) }.getOrNull() ?: return@execute
       val address = if (identity == null) {
         val candidates = found.filter { !it.standby && it.identity != null }.map { it.host }.distinct().sorted()
         candidates.firstOrNull { it !in attemptedHosts }
