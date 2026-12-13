@@ -1,0 +1,31 @@
+name: Installed screen switch check
+on:
+  workflow_dispatch:
+  push:
+    branches: [fix/v4.1.5-translation-stability]
+    paths:
+      - 'tests/native/screen_on_ui.py'
+      - '.github/workflows/screen-on-ui.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  settings:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch signed v4.1.5
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16701200622/zip" > old.zip
+          echo "a160bc071dd923aa43295cdecd41e082758f07222d75ca7321174abdd8c1911c  old.zip" | sha256sum -c -
+          unzip -j old.zip '*.apk'
+          sudo chmod a+rw /dev/kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          script: python3 tests/native/screen_on_ui.py 4.1.5 app-release.apk
