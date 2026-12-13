@@ -229,7 +229,7 @@ class AutoIpDiscoveryVerification(unittest.TestCase):
 
     def test_v415_preserves_discovery_pairing_and_billing(self) -> None:
         paths = subprocess.check_output(
-            ["git", "diff", "--name-only", "de22afb4"], cwd=ROOT, text=True
+            ["git", "diff", "--name-only", "de22afb4", "06570421"], cwd=ROOT, text=True
         ).splitlines()
         for path in paths:
             self.assertNotIn(Path(path).name, {
@@ -240,6 +240,32 @@ class AutoIpDiscoveryVerification(unittest.TestCase):
                 "TranslationProvider.kt", "OverlayTracker.kt", "SubtitleTracker.kt",
             })
             self.assertNotIn("billing", path.lower())
+
+
+    def test_v420_preserves_discovery_pairing_and_billing(self) -> None:
+        paths = subprocess.check_output(
+            ["git", "diff", "--name-only", "06570421"], cwd=ROOT, text=True
+        ).splitlines()
+        for path in paths:
+            self.assertNotIn(Path(path).name, {
+                "ConsoleDdp.java", "ConsoleDiscovery.kt", "NetworkUtils.kt", "RemotePlayNative.kt",
+                "consoleRecords.ts", "connect.tsx", "TvDiscoveryCore.kt", "TvPairingSession.kt",
+                "TvServerProvider.tsx", "TvServerPanel.tsx", "ServerController.kt", "TvDiscovery.kt",
+                "SubtitleServerCore.kt", "SubtitleServerService.kt",
+                "ScreenOnPolicy.kt", "TranslationArchive.kt", "SubtitleTracker.kt",
+            })
+            self.assertNotIn("billing", path.lower())
+
+
+        # Changes above the HTTP layer must not change provider selection or cloud spending.
+        for file, marker, tail in (("GoogleCloudTranslation.kt", "  private fun send(", None),
+                                   ("TranslationProvider.kt", "internal enum class EngineId", "internal data class TranslationRequest")):
+            path = next((ROOT / "frontend/modules/ps5-translator/android/src").rglob(file))
+            baseline = subprocess.check_output(["git", "show", "06570421:" + str(path.relative_to(ROOT))], cwd=ROOT, text=True)
+            def section(text):
+                part = text[text.index(marker):]
+                return part[:part.index(tail)] if tail else part
+            self.assertEqual(section(baseline), section(path.read_text()))
 
 
 if __name__ == "__main__":

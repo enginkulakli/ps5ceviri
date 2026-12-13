@@ -1,6 +1,7 @@
 package expo.modules.ps5translator
 
 import android.content.Context
+import expo.modules.ps5translator.core.GameDialogue
 import com.google.android.gms.tasks.Task
 import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.common.model.DownloadConditions
@@ -65,12 +66,11 @@ private class MlKitProvider : TranslationProvider {
   override fun prepare(): Task<Void> = client.downloadModelIfNeeded(DownloadConditions.Builder().build())
 
   override fun translate(request: TranslationRequest): Task<String> {
-    val parts = request.glossary.split(request.text)
-    if (parts.size == 1 && !parts[0].protected) return client.translate(request.text)
+    val parts = GameDialogue.parts(request.text, request.glossary)
     val tasks = parts.map { part ->
       if (part.protected || part.text.none(Char::isLetter)) Tasks.forResult(part.text)
       else client.translate(part.text.trim()).continueWith(finishParts) { result ->
-        part.text.takeWhile(Char::isWhitespace) + result.result.trim() +
+        part.text.takeWhile(Char::isWhitespace) + GameDialogue.polish(part.text.trim(), result.result.trim()) +
           part.text.takeLastWhile(Char::isWhitespace)
       }
     }

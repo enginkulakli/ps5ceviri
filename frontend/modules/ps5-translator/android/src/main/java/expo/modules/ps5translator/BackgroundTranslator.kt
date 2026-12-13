@@ -53,6 +53,7 @@ internal object BackgroundTranslator {
     smartMode = enabledSmart
     systemEpoch.incrementAndGet()
     executor.execute {
+      lastFrame = null
       smartTracker.clear()
       activeOverlays = emptyList()
     }
@@ -161,7 +162,7 @@ internal object BackgroundTranslator {
       try {
         if (!enabled || epoch != systemEpoch.get()) return@execute
         if (lastFrame != frame || lastOcr.isEmpty() || now - lastOcrAt >= 5000L) {
-          lastOcr = ScreenTextRecognizer.recognize(frame)
+          lastOcr = ScreenTextRecognizer.recognize(frame, useSmart)
           lastFrame = frame
           lastOcrAt = now
         }
@@ -247,7 +248,10 @@ internal object BackgroundTranslator {
       val right = block.getInt("right").coerceIn(0, fw).toDouble() / fw
       val bottom = block.getInt("bottom").coerceIn(0, fh).toDouble() / fh
       if (right <= left || bottom <= top) return@mapNotNull null
-      DetectedText(text, FrameRect(left, top, right - left, bottom - top))
+      val bubble = block.getString("lane")?.let {
+        expo.modules.ps5translator.core.Bubble(block.getInt("rgb"),expo.modules.ps5translator.core.Lane.valueOf(it))
+      }
+      DetectedText(text, FrameRect(left, top, right - left, bottom - top), bubble)
     }
 
     smartTracker.observe(
@@ -296,6 +300,7 @@ internal object BackgroundTranslator {
         bottom = ((block.rect.y + block.rect.h) * h).toInt(),
         frameWidth = w,
         frameHeight = h,
+        bubble = block.bubble,
       )
     }
     activeOverlays = updated.mapNotNull { b -> b.translated?.let { it to b.rect } }

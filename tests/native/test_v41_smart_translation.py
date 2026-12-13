@@ -488,8 +488,8 @@ class V41SmartTranslationVerification(unittest.TestCase):
 
     def test_splash_screen_uses_ps5_logo_and_removes_emergent(self) -> None:
         app = json.loads(APP_JSON.read_text(encoding="utf-8"))["expo"]
-        self.assertEqual(app["version"], "4.1.6")
-        self.assertEqual(app["android"]["versionCode"], 19)
+        self.assertEqual(app["version"], "4.2.0")
+        self.assertEqual(app["android"]["versionCode"], 20)
         self.assertEqual(app["android"]["package"], "com.emergent.psaltyazicevirmen.g218pl")
 
         splash_plugin = next(

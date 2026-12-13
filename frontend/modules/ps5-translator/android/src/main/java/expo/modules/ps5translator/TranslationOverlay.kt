@@ -14,7 +14,7 @@ import android.widget.TextView
 internal object TranslationOverlay {
   internal data class Block(
     val text: String, val left: Int, val top: Int, val right: Int, val bottom: Int,
-    val frameWidth: Int, val frameHeight: Int
+    val frameWidth: Int, val frameHeight: Int, val bubble: expo.modules.ps5translator.core.Bubble? = null
   )
 
   private var root: FrameLayout? = null
@@ -46,7 +46,7 @@ internal object TranslationOverlay {
     if (root != null && blocks.size == lastBlocks.size && blocks.indices.all { index ->
       val old = lastBlocks[index]
       val next = blocks[index]
-      old.text == next.text && old.frameWidth == next.frameWidth && old.frameHeight == next.frameHeight &&
+      old.text == next.text && old.bubble?.lane == next.bubble?.lane && old.bubble?.darkInk == next.bubble?.darkInk && old.frameWidth == next.frameWidth && old.frameHeight == next.frameHeight &&
         kotlin.math.abs(old.left - next.left) <= 4 && kotlin.math.abs(old.top - next.top) <= 4 &&
         kotlin.math.abs(old.right - next.right) <= 4 && kotlin.math.abs(old.bottom - next.bottom) <= 4
     }) return
@@ -79,18 +79,25 @@ internal object TranslationOverlay {
       val scaleY = screenH.toFloat() / block.frameHeight
       val x = (block.left * scaleX).toInt().coerceIn(0, screenW - 1)
       val y = (block.top * scaleY).toInt().coerceIn(0, screenH - 1)
+      val bubble = block.bubble
       val width = ((block.right - block.left) * scaleX).toInt()
-        .coerceAtLeast((90 * density).toInt()).coerceAtMost(screenW - x)
+        .coerceAtLeast(if (bubble == null) (90 * density).toInt() else 1).coerceAtMost(screenW - x)
       val height = ((block.bottom - block.top) * scaleY).toInt()
-        .coerceAtLeast((32 * density).toInt()).coerceAtMost(screenH - y)
+        .coerceAtLeast(if (bubble == null) (32 * density).toInt() else 1).coerceAtMost(screenH - y)
       val label = (layer.getChildAt(used) as? TextView ?: TextView(context)).apply {
         if (text.toString() != block.text) text = block.text
-        setTextColor(Color.WHITE)
-        setBackgroundColor(Color.argb(235, 12, 12, 12))
+        setTextColor(if (bubble?.darkInk == true) Color.BLACK else Color.WHITE)
+        setBackgroundColor(bubble?.let { it.rgb or Color.BLACK } ?: Color.argb(235, 12, 12, 12))
         textSize = 14f
-        gravity = Gravity.CENTER
+        gravity = when (bubble?.lane) {
+          expo.modules.ps5translator.core.Lane.LEFT -> Gravity.START or Gravity.CENTER_VERTICAL
+          expo.modules.ps5translator.core.Lane.RIGHT -> Gravity.END or Gravity.CENTER_VERTICAL
+          else -> Gravity.CENTER
+        }
+        includeFontPadding = bubble == null
+        ellipsize = if (bubble != null) android.text.TextUtils.TruncateAt.END else null
         setPadding((4 * density).toInt(), 0, (4 * density).toInt(), 0)
-        maxLines = 5
+        maxLines = if (bubble == null) 5 else (height / (9*density)).toInt().coerceIn(1,20)
       }
       if (Build.VERSION.SDK_INT >= 26) label.setAutoSizeTextTypeUniformWithConfiguration(
         8, 16, 1, android.util.TypedValue.COMPLEX_UNIT_SP)

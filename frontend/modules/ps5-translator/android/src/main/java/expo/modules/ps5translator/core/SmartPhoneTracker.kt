@@ -28,6 +28,7 @@ internal class SmartPhoneTracker(
     val translated: String? = null,
     val missed: Int = 0,
     val snapshot: PhoneSignature? = null,
+    val bubble: Bubble? = null,
   )
 
   private data class Match(val index: Int, val old: Block, val score: Double)
@@ -169,6 +170,9 @@ internal class SmartPhoneTracker(
     incoming.flatMapIndexed { index, det ->
       reconsider.mapNotNull { old ->
         if (!SmartTextMatcher.areEquivalent(old.source, det.text)) return@mapNotNull null
+        val oldSide = old.bubble?.lane ?: Lane.UNKNOWN
+        val side = det.bubble?.lane ?: Lane.UNKNOWN
+        if (oldSide != Lane.UNKNOWN && side != Lane.UNKNOWN && side != oldSide) return@mapNotNull null
         val distance = old.rect.distance(det.rect)
         val sameLane = abs(old.rect.cx - det.rect.cx) <= maxOf(.065, minOf(old.rect.w, det.rect.w) * .40)
         val verticalScroll = sameLane && abs(old.rect.cy - det.rect.cy) <= 0.42
@@ -202,11 +206,15 @@ internal class SmartPhoneTracker(
       val canon = SmartTextMatcher.canonicalKey(det.text)
       val contentMatch = matchedByContent[index]
       if (contentMatch != null) {
-        val smoothedRect = smoothRect(contentMatch.rect, det.rect)
+        val smoothedRect = if (det.bubble != null && abs(contentMatch.rect.cy - det.rect.cy) > .004)
+          det.rect else smoothRect(contentMatch.rect, det.rect)
         val cachedOrExisting = contentMatch.translated ?: cacheLookup(det.text)
         next.add(
           contentMatch.copy(
             rect = smoothedRect,
+            bubble = det.bubble?.let { b ->
+              if (b.lane == Lane.UNKNOWN) b.copy(lane = contentMatch.bubble?.lane ?: Lane.UNKNOWN) else b
+            },
             verifiedAt = now,
             missed = 0,
             translated = cachedOrExisting,
@@ -225,6 +233,7 @@ internal class SmartPhoneTracker(
             source = det.text,
             canonicalKey = canon,
             rect = det.rect,
+            bubble = det.bubble,
             verifiedAt = now,
             generation = ++nextGeneration,
             translated = cached,
@@ -239,6 +248,7 @@ internal class SmartPhoneTracker(
             source = det.text,
             canonicalKey = canon,
             rect = det.rect,
+            bubble = det.bubble,
             verifiedAt = now,
             generation = ++nextGeneration,
             translated = cached,
@@ -255,6 +265,9 @@ internal class SmartPhoneTracker(
       if (next.size >= maxMessages) break
       val overwritten = incoming.any { it.rect.overlap(old.rect) > 0.45 }
       if (overwritten) continue
+      if (old.bubble != null && matchedByContent.any { (index, before) ->
+          before.bubble != null && abs(before.rect.cy - incoming[index].rect.cy) > .02
+        }) continue
       val samePixels = scan != null && old.snapshot != null && scan.image.regionSimilar(old.snapshot, old.rect)
       if (samePixels && old.missed == 0 && scan?.full == false) {
         next.add(old.copy(verifiedAt = now, missed = 0))

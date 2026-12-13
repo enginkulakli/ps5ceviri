@@ -1,6 +1,7 @@
 package expo.modules.ps5translator
 
 import android.content.Context
+import expo.modules.ps5translator.core.GameDialogue
 import android.content.pm.PackageManager
 import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
@@ -100,7 +101,7 @@ internal class GoogleCloudProvider(context: Context, private val limits: CloudLi
     else Tasks.forException(IllegalStateException(API_NOT_CONFIGURED))
 
   override fun translate(request: TranslationRequest): Task<String> = Tasks.call(executor) {
-    val parts = request.glossary.split(request.text)
+    val parts = GameDialogue.parts(request.text, request.glossary)
     val queries = parts.filter { !it.protected && it.text.any(Char::isLetter) }.map { it.text.trim() }.distinct()
     if (queries.isEmpty()) return@call parts.joinToString("") { it.text }
     val translations = send(queries, request.attempt)

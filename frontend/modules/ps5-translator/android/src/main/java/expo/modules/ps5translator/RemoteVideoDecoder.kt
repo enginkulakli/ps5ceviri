@@ -130,3 +130,30 @@ internal fun Image.phoneSignature(): PhoneSignature {
     bytes.get(origin + y * plane.rowStride + x * plane.pixelStride).toInt() and 255
   }
 }
+
+/** The OCR crop is greyscale. Keep a separate compact chroma-aware grid for chat boundaries. */
+internal fun Image.chatGrid(): expo.modules.ps5translator.core.BubbleReader {
+  val bounds = cropRect
+  val step = maxOf(1, (bounds.width()+799)/800)
+  val w = bounds.width()/step
+  val h = bounds.height()/step
+  val planes = this.planes
+  val bytes = planes.map { it.buffer.duplicate() }
+  fun sample(index: Int, x: Int, y: Int): Int {
+    val p = planes[index]
+    val b = bytes[index]
+    return b.get(b.position()+y*p.rowStride+x*p.pixelStride).toInt() and 255
+  }
+  val colors = IntArray(w*h) { i ->
+    val x = bounds.left+i%w*step
+    val y = bounds.top+i/w*step
+    val light = (sample(0,x,y)-16)*298
+    val u = sample(1,x/2,y/2)-128
+    val v = sample(2,x/2,y/2)-128
+    val r = ((light+409*v+128) shr 8).coerceIn(0,255)
+    val g = ((light-100*u-208*v+128) shr 8).coerceIn(0,255)
+    val b = ((light+516*u+128) shr 8).coerceIn(0,255)
+    (r shl 16) or (g shl 8) or b
+  }
+  return expo.modules.ps5translator.core.BubbleReader(w,h) { x,y -> colors[y*w+x] }
+}

@@ -2,7 +2,7 @@ package expo.modules.ps5translator.core
 
 import kotlin.math.abs
 
-internal data class DetectedText(val text: String, val rect: FrameRect)
+internal data class DetectedText(val text: String, val rect: FrameRect, val bubble: Bubble? = null)
 
 internal class OverlayTracker {
   internal data class Item(val id: Long, val text: String, val rect: FrameRect, val seenAt: Long,

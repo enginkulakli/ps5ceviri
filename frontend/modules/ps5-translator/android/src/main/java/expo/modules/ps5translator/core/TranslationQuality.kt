@@ -7,11 +7,14 @@ internal object TranslationQuality {
     "you", "your", "we", "they", "he", "she", "i", "i'm", "i'll", "it's", "don't", "can't", "let's",
     "my", "me", "us", "to", "and", "of", "in", "on", "for", "from", "with", "at", "here", "there",
     "go", "get", "wait", "help", "run", "stop", "open", "close", "save", "follow", "hello", "yes", "no",
+    "reload", "checkpoint", "quest", "respawn", "ammo", "inventory", "travel", "skip", "continue",
     "come", "look", "find", "take", "leave", "stay", "please", "thank", "thanks", "what", "how", "where")
 
   fun usable(source: String, result: String, glossary: GameGlossary? = null): Boolean {
     if (result.isBlank()) return false
-    if (!cleanOcr(source).equals(cleanOcr(result), ignoreCase = true)) return true
+    if (result.trim().equals("null", true) && !source.trim().equals("null",true)) return false
+    if (word.findAll(source).any() && result.none(Char::isLetter) && glossary?.split(source)?.any { it.protected } != true) return false
+    if (!cleanOcr(source).trimEnd('.', '!', '?').equals(cleanOcr(result).trimEnd('.', '!', '?'), ignoreCase = true)) return true
     val plain = glossary?.split(source)?.filterNot { it.protected }?.joinToString(" ") { it.text } ?: source
     val words = word.findAll(plain).map { it.value }.toList()
     if (words.isEmpty() || plain.contains("://") || plain.contains('@')) return true

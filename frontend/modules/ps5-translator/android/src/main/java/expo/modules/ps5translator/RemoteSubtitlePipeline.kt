@@ -101,7 +101,7 @@ internal class RemoteSubtitlePipeline(
     val bytes = java.security.MessageDigest.getInstance("SHA-256").digest(
       options.glossary.joinToString("\u0000") { it.source + "\u0001" + it.target }.toByteArray(Charsets.UTF_8),
     )
-    return "v3-" + bytes.joinToString("") { "%02x".format(it) }.take(24)
+    return (if (options.engine == EngineId.OFFLINE) "v420-" else "v3-") + bytes.joinToString("") { "%02x".format(it) }.take(24)
   }
 
   fun prepare() {
@@ -228,6 +228,7 @@ internal class RemoteSubtitlePipeline(
     }
   }
 
+  private var dialogue = expo.modules.ps5translator.core.DialogueWindow()
   private var nextPhoneAudit = 0L
 
   private fun processPhone(image: Image, frameStarted: Long) {
@@ -239,6 +240,8 @@ internal class RemoteSubtitlePipeline(
     val scan = if (now >= nextPhoneAudit) PhoneScreen.Scan(signature, emptyList()) else change
     TranslationMetrics.record("phoneProbe", frameStarted)
     if (scan == null) return
+    val reader = if (useSmart) runCatching { image.chatGrid() }.getOrNull() else null
+    val chatLines = mutableListOf<OcrLine>()
     val regions = if (scan.full) listOf(FrameRect(0.0, 0.0, 1.0, 1.0)) else scan.regions
     val bounds = image.cropRect
     val captures = regions.map { region ->
@@ -262,6 +265,7 @@ internal class RemoteSubtitlePipeline(
       videoHeight = signature.height
       if (useSmart) {
         val ctx = smartCacheContext()
+        if (reader != null) results += reader.messages(chatLines)
         smartPhone.observe(scan, results, SystemClock.elapsedRealtime(), cacheLookup = { smartCache.lookup(ctx, it) })
         val ready = smartPhone.visible()
         rememberDetections(ready.map { it.source }, frameStarted)
@@ -289,7 +293,7 @@ internal class RemoteSubtitlePipeline(
             .addOnCompleteListener(callbackExecutor) { task ->
               if (closed || request != scanEpoch || !task.isSuccessful) { finish(false); return@addOnCompleteListener }
               TranslationMetrics.record(if (scan.full) "phoneFullOcr" else "phoneRegionOcr", started)
-              results += screenText(task.result, input.width, input.height, null, region)
+              results += screenText(task.result, input.width, input.height, null, region, if (reader != null) chatLines else null)
               recognize(index + 1)
             }
         } catch (_: Exception) {
@@ -371,7 +375,7 @@ internal class RemoteSubtitlePipeline(
   private val screenTtl get() = maxOf(options.ttlMs, scanInterval * 2 + 150)
 
   private fun screenText(result: Text, width: Int, height: Int, diagnostic: JSONObject?,
-                         region: FrameRect? = null): List<DetectedText> {
+                         region: FrameRect? = null, chat: MutableList<OcrLine>? = null): List<DetectedText> {
     val raw = if (diagnostic != null) JSONArray() else null
     val rejected = if (diagnostic != null) JSONArray() else null
     fun normalized(bounds: android.graphics.Rect?): FrameRect? {
@@ -405,6 +409,10 @@ internal class RemoteSubtitlePipeline(
           .put("state", reason ?: "candidate"))
         if (reason != null || rect == null) null else OcrLine(line.text, rect, group)
       }
+    }
+    if (chat != null) {
+      chat.addAll(candidates)
+      return emptyList()
     }
     val grouped = SmartOcr.group(candidates, rejected?.let { rows ->
       { line, reason -> rows.put(ScreenOcrDiagnostics.text(line.text, line.rect).put("state", reason)); Unit }
@@ -443,7 +451,7 @@ internal class RemoteSubtitlePipeline(
     val source = cleanOcr(included.joinToString("\n") { it.text }).take(420)
     val reliable = anchorBounds.exactCenterX() / width in .28f.. .72f &&
       included.all { it.confidence >= .80f && it.boundingBox!!.height() >= maxOf(8, height / 24) }
-    return SubtitleRead(source, reliable)
+    return SubtitleRead(if (smartMode && glossary.split(source).none { it.protected }) dialogue.read(source, now) else source, reliable)
   }
 
   private fun reconcile() {
@@ -564,7 +572,8 @@ internal class RemoteSubtitlePipeline(
     val changed = inputs != lastLayoutInputs
     if (changed) {
       lastLayoutInputs = inputs
-      lastLayout = phoneLayout.arrangeAnchored(inputs)
+      val chatIds = visible.filter { it.bubble != null }.mapTo(hashSetOf()) { it.id }
+      lastLayout = phoneLayout.arrangeAnchored(inputs, chatIds)
     }
     if (changed || (lastLayout.isNotEmpty() && now >= tvOverlayExpires)) {
       val started = System.nanoTime()
@@ -852,6 +861,7 @@ internal class RemoteSubtitlePipeline(
   fun resetStream() {
     scanEpoch++
     retries.clear()
+    dialogue = expo.modules.ps5translator.core.DialogueWindow()
     nextPhoneAudit = 0L
     lastScanAt = 0L
     handler.removeCallbacks(tick)
