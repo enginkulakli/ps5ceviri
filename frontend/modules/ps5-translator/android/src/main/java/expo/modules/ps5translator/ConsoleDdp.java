@@ -55,17 +55,9 @@ public final class ConsoleDdp {
         if (target != null) destinations.add(InetAddress.getByName(target));
         if (prefix >= 0 && prefix < 31) destinations.add(broadcast(local, prefix));
         destinations.add(InetAddress.getByName("255.255.255.255"));
-        try (DatagramSocket socket = new DatagramSocket(null)) {
-            socket.setBroadcast(true);
+        try (DatagramSocket socket = openLocalSocket(local)) {
             network.bind(socket);
-            for (int port = 9303; port <= 9320; port++) {
-                try {
-                    socket.bind(new InetSocketAddress(local, port == 9320 ? 0 : port));
-                    break;
-                } catch (BindException busy) {
-                    if (port == 9320) throw busy;
-                }
-            }
+            socket.setBroadcast(true);
             exchange(timeout, new Transport() {
                 public long now() { return TimeUnit.NANOSECONDS.toMillis(System.nanoTime()); }
                 public void send() throws IOException {
@@ -89,6 +81,19 @@ public final class ConsoleDdp {
                 }
             });
         }
+    }
+
+    private static DatagramSocket openLocalSocket(Inet4Address local) throws SocketException {
+        // Android closes the underlying descriptor when bind fails. A different
+        // source port needs a new socket, even when isClosed() still reports false.
+        for (int port = 9303; port <= 9319; port++) {
+            try {
+                return new DatagramSocket(new InetSocketAddress(local, port));
+            } catch (BindException unavailable) {
+                // Chiaki tries the next source port before asking the OS for one.
+            }
+        }
+        return new DatagramSocket(new InetSocketAddress(local, 0));
     }
 
     interface Transport {

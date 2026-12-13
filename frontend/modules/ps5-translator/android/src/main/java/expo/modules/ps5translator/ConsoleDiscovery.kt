@@ -35,7 +35,8 @@ internal object ConsoleDiscovery {
           parseConsoleSighting(message, address)?.let { found[address to it.identity] = it }
         })
     } catch (error: java.io.IOException) {
-      android.util.Log.w("ConsoleDiscovery", "DDP socket failed: ${error.javaClass.simpleName}")
+      if (NetworkUtils.lan(context) != lan) return emptyList()
+      android.util.Log.w("ConsoleDiscovery", "PS5 UDP discovery failed", error)
       throw error
     }
     if (NetworkUtils.lan(context) != lan) return emptyList()

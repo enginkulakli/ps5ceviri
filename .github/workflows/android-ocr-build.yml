@@ -123,7 +123,7 @@ jobs:
           curve=$(find "$cache/org.whispersystems/curve25519-java/0.5.0" -name "*.jar" -print -quit)
           test -f "$curve" && test -f "$socket" && test -f "$stdlib" && test -f "$logging"
           TIZEN_INTEROP_TEST="$GITHUB_WORKSPACE/companion-tv/tests/android-interop.cjs" KOTLIN_COMPILER_DIR="$compiler" NATIVE_TEST_CLASSPATH="$stdlib:$socket:$logging:$curve" bash tests/native/run_core_checks.sh
-      - name: Verify ARM64 APK and upgrade signature against build 14
+      - name: Verify ARM64 APK and upgrade signature against build 15
         if: github.ref == 'refs/heads/fix/v4.1.1-network-discovery'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -131,8 +131,8 @@ jobs:
           set -euo pipefail
           baseline="$RUNNER_TEMP/baseline"
           mkdir -p "$baseline"
-          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16639458996/zip" > "$baseline.zip"
-          echo "83f77e066a8f0e6e0c3d668ffa36bb3a71f62988ed465f552be7d24828263e48  $baseline.zip" | sha256sum -c -
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16641511735/zip" > "$baseline.zip"
+          echo "1485695a966f1a0c84f709150702efef5746b45d7ee0b7377ddb3d3d3ef8e418  $baseline.zip" | sha256sum -c -
           unzip -q "$baseline.zip" -d "$baseline"
           old=$(find "$baseline" -type f -name '*.apk' -print -quit)
           apk=frontend/android/app/build/outputs/apk/release/app-release.apk
@@ -150,8 +150,8 @@ jobs:
               return dict(re.findall(r"(\w+)='([^']*)'", line))
           old, new = sys.argv[1:]
           a, b = metadata(old), metadata(new)
-          assert (a["versionName"], a["versionCode"]) == ("4.1.1", "14"), a
-          assert (b["versionName"], b["versionCode"]) == ("4.1.2", "15"), b
+          assert (a["versionName"], a["versionCode"]) == ("4.1.2", "15"), a
+          assert (b["versionName"], b["versionCode"]) == ("4.1.3", "16"), b
           assert a["name"] == b["name"], "Package changed"
           with zipfile.ZipFile(new) as apk:
               assert {p.split("/")[1] for p in apk.namelist() if p.startswith("lib/") and p.endswith(".so")} == {"arm64-v8a"}
@@ -163,3 +163,24 @@ jobs:
           name: ps5ceviri-standalone-arm64-apk
           path: frontend/android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
+
+  android-ddp:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Prepare Android UDP runtime checks
+        run: |
+          sudo chmod a+rw /dev/kvm
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0'
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          script: bash tests/native/android_ddp_checks.sh

@@ -9,6 +9,55 @@ public final class Ps5DiscoveryChecks {
         if (!value) throw new AssertionError();
     }
 
+    private static void checkSocketLifecycle(Inet4Address local) throws Exception {
+        java.util.List<DatagramSocket> occupied = new java.util.ArrayList<>();
+        try {
+            for (int port = 9303; port <= 9319; port++) {
+                occupied.add(new DatagramSocket(port, local));
+                final int expected = port + 1;
+                ConsoleDdp.scan(local, 32, local.getHostAddress(), 10, socket -> {
+                    require(socket.isBound() && !socket.isClosed());
+                    int actual = socket.getLocalPort();
+                    require(expected == 9320 ? actual > 0 && (actual < 9303 || actual > 9319) : actual == expected);
+                }, (address, message) -> {});
+            }
+        } finally {
+            for (DatagramSocket socket : occupied) socket.close();
+        }
+
+        CountDownLatch firstBound = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        FutureTask<Void> first = new FutureTask<>(() -> {
+            ConsoleDdp.scan(local, 32, local.getHostAddress(), 20, socket -> {
+                require(socket.getLocalPort() == 9303);
+                firstBound.countDown();
+                try { require(release.await(3, TimeUnit.SECONDS)); }
+                catch (InterruptedException e) { throw new java.io.IOException(e); }
+            }, (address, message) -> {});
+            return null;
+        });
+        new Thread(first).start();
+        try {
+            require(firstBound.await(3, TimeUnit.SECONDS));
+            ConsoleDdp.scan(local, 32, local.getHostAddress(), 20, s -> require(s.getLocalPort() == 9304), (a,m) -> {});
+        } finally { release.countDown(); }
+        first.get(3, TimeUnit.SECONDS);
+
+        // A network binding error is different from an unavailable source port.
+        DatagramSocket[] failed = new DatagramSocket[1];
+        try {
+            ConsoleDdp.scan(local, 32, local.getHostAddress(), 20, s -> {
+                failed[0] = s;
+                throw new BindException("network disappeared");
+            }, (a,m) -> {});
+            throw new AssertionError("network binding failure was hidden");
+        } catch (BindException expected) { require(failed[0].isClosed()); }
+        for (int i = 0; i < 3; i++) {
+            ConsoleDdp.scan(local, 32, local.getHostAddress(), 20, s -> require(s.getLocalPort() == 9303), (a,m) -> {});
+        }
+        System.out.println("DDP: occupied source ports, ephemeral fallback, overlapping scans, timeout and recovery passed");
+    }
+
     public static void main(String[] args) throws Exception {
         String ready = "HTTP/1.1 200 OK\nhost-type:PS5\nhost-id:aabbccddeeff\nhost-name:Living room";
         require(!ConsoleDdp.parse(ready).standby);
@@ -34,6 +83,14 @@ public final class Ps5DiscoveryChecks {
         System.out.println("DDP: packet loss, retry deadlines and wire bytes passed");
         if (args.length > 0 && args[0].equals("--offline")) return;
         Inet4Address loopback = (Inet4Address) InetAddress.getByName("127.0.0.1");
+        if (args.length > 0 && args[0].equals("--occupied-port")) {
+            try (DatagramSocket held = new DatagramSocket(9303, loopback)) {
+                ConsoleDdp.scan(loopback, 32, "127.0.0.1", 100, socket -> {}, (a,m) -> {});
+            }
+            System.out.println("Occupied-port scan completed");
+            return;
+        }
+        checkSocketLifecycle(loopback);
         try (DatagramSocket server = new DatagramSocket(new InetSocketAddress(loopback, 9302))) {
             server.setSoTimeout(2000);
             FutureTask<Void> responder = new FutureTask<>(() -> {
