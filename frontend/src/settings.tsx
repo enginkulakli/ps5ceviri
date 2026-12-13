@@ -29,6 +29,7 @@ export type Settings = {
   autoConnect: boolean;
   foregroundService: boolean;
   keepWifiAwake: boolean;
+  keepScreenOn: boolean;
   glossary: GlossaryEntry[];
   gameId: string;
   generalArchive: boolean;
@@ -59,6 +60,7 @@ export const DEFAULT_SETTINGS: Settings = {
   autoConnect: true,
   foregroundService: true,
   keepWifiAwake: true,
+  keepScreenOn: false,
   glossary: [],
   gameId: "general",
   generalArchive: true,

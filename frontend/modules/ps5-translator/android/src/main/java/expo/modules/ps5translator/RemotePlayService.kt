@@ -21,6 +21,7 @@ import java.util.concurrent.Executors
 internal data class RemotePlayStatus(
   val revision: Long = 0,
   val active: Boolean = false,
+  val streaming: Boolean = false,
   val host: String? = null,
   val pairingReference: String? = null,
   val confirmedHost: String? = null,
@@ -192,7 +193,7 @@ class RemotePlayService : Service() {
         val now = SystemClock.elapsedRealtime()
         if (streamingSince == 0L) {
           streamingSince = now
-          update { it.copy(video = "H.264 720p akışı alınıyor") }
+          update { it.copy(streaming = true, video = "H.264 720p akışı alınıyor") }
         }
         if (now - streamingSince >= 15000) attemptNumber = 0
         deadline = now + 8000
@@ -214,7 +215,7 @@ class RemotePlayService : Service() {
     closeStream()
     if (attemptNumber >= 5) return finish("PS5'e ${options?.host.orEmpty()} adresinden ulaşılamadı. $reason")
     val delay = 1000L shl attemptNumber++
-    update { it.copy(console = "Bağlantı kesildi", session = "${delay / 1000} sn sonra yeniden bağlanıyor",
+    update { it.copy(streaming = false, console = "Bağlantı kesildi", session = "${delay / 1000} sn sonra yeniden bağlanıyor",
       video = "Bekliyor", ocr = "Görüntü bekleniyor", error = reason) }
     handler.postDelayed(reconnect, delay)
     val config = options ?: return

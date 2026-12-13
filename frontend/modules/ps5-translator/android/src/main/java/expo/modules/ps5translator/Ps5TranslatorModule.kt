@@ -1,6 +1,9 @@
 package expo.modules.ps5translator
 
 import android.annotation.SuppressLint
+import android.view.Window
+import android.view.WindowManager
+import expo.modules.ps5translator.core.ScreenOnPolicy
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -41,6 +44,32 @@ class Ps5TranslatorModule : Module() {
     get() = appContext.reactContext ?: throw Exceptions.ReactContextLost()
   private val mainHandler = Handler(Looper.getMainLooper())
 
+  private var keepScreenOn = false
+  private var foreground = false
+  private var ownedWindow: Window? = null
+  private val screenCheck = Runnable { refreshScreenFlag() }
+
+  private fun refreshScreenFlag() {
+    mainHandler.removeCallbacks(screenCheck)
+    val remote = RemotePlayService.status
+    val active = ScreenOnPolicy.active(
+      keepScreenOn, foreground, remote.active && remote.streaming, remote.error != null,
+      BackgroundTranslator.enabled && BackgroundTranslator.status == "running",
+      ScreenCaptureFrames.latest != null && ScreenCaptureFrames.lastError == null,
+    )
+    val window = if (active) appContext.currentActivity?.window else null
+    val flag = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+    if (ownedWindow !== window) {
+      ownedWindow?.clearFlags(flag)
+      ownedWindow = null
+      if (window != null && (window.attributes.flags and flag) == 0) {
+        window.addFlags(flag)
+        ownedWindow = window
+      }
+    }
+    if (keepScreenOn && foreground) mainHandler.postDelayed(screenCheck, 500L)
+  }
+
   private val listener: (ServerSnapshot) -> Unit = { snap ->
     // sendEvent must run on the main thread
     mainHandler.post { runCatching { sendEvent(STATE_EVENT, toBundle(snap)) } }
@@ -52,9 +81,27 @@ class Ps5TranslatorModule : Module() {
     Events(STATE_EVENT)
 
     OnCreate { ServerController.addListener(listener) }
+    OnActivityEntersForeground {
+      mainHandler.post { foreground = true; refreshScreenFlag() }
+    }
+    OnActivityEntersBackground {
+      mainHandler.post { foreground = false; refreshScreenFlag() }
+    }
+    AsyncFunction("setKeepScreenOn") { enabled: Boolean ->
+      mainHandler.post {
+        keepScreenOn = enabled
+        refreshScreenFlag()
+      }
+      Unit
+    }
     OnDestroy {
       ServerController.removeListener(listener)
       mainHandler.removeCallbacksAndMessages(null)
+      mainHandler.post {
+        foreground = false
+        keepScreenOn = false
+        refreshScreenFlag()
+      }
     }
 
     AsyncFunction("getServerState") {

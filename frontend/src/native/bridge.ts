@@ -75,6 +75,7 @@ export interface Ps5TranslatorNativeModule {
   startScreenCapture(): Promise<void>;
   startBackgroundTranslation(options: string): Promise<void>;
   stopBackgroundTranslation(): Promise<void>;
+  setKeepScreenOn(enabled: boolean): Promise<void>;
   setTranslationSystem(system: "classic" | "smart"): Promise<void>;
   getBackgroundTranslationStatus(): Promise<{enabled: boolean; status: string; english: string; turkish: string}>;
   stopScreenCapture(): Promise<void>;

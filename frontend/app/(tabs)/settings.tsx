@@ -166,6 +166,9 @@ export default function SettingsScreen() {
       <Card>
         <ToggleRow testID="auto-connect-toggle" label="Otomatik bağlantı" hint="Uygulama açılınca TV sunucusunu başlat; arka planda çalış açıksa cihaz yeniden başlayınca da başlatır" value={s.autoConnect} onChange={(v) => update({ autoConnect: v })} />
         <ToggleRow testID="foreground-service-toggle" label="Arka planda çalış" hint="TV sunucusu kalıcı bildirimli foreground service olarak çalışır; ekran kapalıyken de devam eder" value={s.foregroundService} onChange={(v) => update({ foregroundService: v })} />
+        <ToggleRow testID="screen-on-toggle" label="Ekranı Açık Tut"
+          hint="Uygulama öndeyken aktif çeviri sırasında ekranın otomatik kapanmasını önler."
+          value={s.keepScreenOn} onChange={(v) => update({ keepScreenOn: v })} />
         <ToggleRow testID="wifi-lock-toggle" label="Wi-Fi düşük gecikme kilidi" hint="Oturum sırasında Wi-Fi güç tasarrufunu engeller" value={s.keepWifiAwake} onChange={(v) => update({ keepWifiAwake: v })} />
         <View style={{ gap: space.sm }}>
           <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>

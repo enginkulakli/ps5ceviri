@@ -40,6 +40,12 @@ export function RemotePlayProvider({ children }: { children: ReactNode }) {
   const active = status?.active;
 
   useEffect(() => {
+    if (!ready || !hasNative("setKeepScreenOn")) return;
+    void nativeModule!.setKeepScreenOn(settings.keepScreenOn).catch(() => {});
+    return () => { void nativeModule!.setKeepScreenOn(false).catch(() => {}); };
+  }, [ready, settings.keepScreenOn]);
+
+  useEffect(() => {
     if (ready && hasNative("setTranslationSystem")) {
       void nativeModule!.setTranslationSystem(translationSystem).catch(() => {});
     }
