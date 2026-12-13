@@ -185,3 +185,11 @@ jobs:
           api-level: 35
           arch: x86_64
           script: bash tests/native/android_ddp_checks.sh
+
+  installed-settings:
+    if: github.ref == 'refs/heads/fix/v4.1.5-translation-stability'
+    needs: apk
+    uses: ./.github/workflows/screen-on-ui.yml
+    permissions:
+      actions: read
+      contents: read

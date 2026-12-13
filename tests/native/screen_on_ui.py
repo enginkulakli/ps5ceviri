@@ -33,7 +33,7 @@ def tap(node):
 def settings():
     adb("shell", "am", "force-stop", PACKAGE)
     adb("shell", "monkey", "-p", PACKAGE, "-c", "android.intent.category.LAUNCHER", "1")
-    for _ in range(14):
+    for _ in range(10):
         time.sleep(2)
         tree = nodes()
         tab = locate(tree, "tab-settings")
@@ -61,7 +61,7 @@ def switch(tree, checked):
 
 def run():
     version = sys.argv[1]
-    adb("install", "-r", sys.argv[2])
+
     assert "versionName=" + version in adb("shell", "dumpsys", "package", PACKAGE)
     first = settings()
     if version == "4.1.5":
@@ -76,7 +76,7 @@ def run():
             time.sleep(1)
             first = nodes()
         raise RuntimeError("4.1.5 switch missing after scrolling")
-    assert locate(first, "Bağlantı ve Arka Plan") is not None
+    assert any(n.get("text", "").upper() == "BAĞLANTI VE ARKA PLAN" for n in first), [n.get("text") for n in first]
     tap(switch(first, "false"))
     switch(nodes(), "true")
     tap(switch(settings(), "true"))
