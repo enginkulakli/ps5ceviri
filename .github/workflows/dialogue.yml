@@ -1,0 +1,34 @@
+name: Offline dialogue comparison
+on:
+  push:
+    branches: [feature/v4.2.0-dialogue-bubbles]
+    paths: ['tests/dialogue/**', '**/GameDialogue.kt', '.github/workflows/dialogue.yml']
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+      - run: |
+          sudo chmod a+rw /dev/kvm
+          cp frontend/modules/ps5-translator/android/src/main/java/expo/modules/ps5translator/core/{GameDialogue,TranslationText}.kt tests/dialogue/src/main/java/
+          gradle -p tests/dialogue assembleDebug
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          script: bash tests/dialogue/measure.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: offline-dialogues
+          path: result.tsv

@@ -1,0 +1,200 @@
+Break a leg!|Bol şans!
+Spill the beans.|Anlat bakalım.
+Cut it out!|Kes şunu!
+Cut the crap.|Saçmalamayı bırak.
+Give me a break!|Hadi oradan!
+Are you kidding me?|Benimle dalga mı geçiyorsun?
+You've got to be kidding me.|Şaka yapıyorsun herhalde.
+I've got your back.|Arkanı kollarım.
+Watch your back!|Arkanı kolla!
+Cover me!|Beni kolla!
+I'm on it.|Hallediyorum.
+Hang in there!|Dayan!
+Hold your horses.|Biraz yavaş.
+Keep your cool.|Sakin ol.
+Stay put.|Olduğun yerde kal.
+Get a grip!|Kendine gel!
+Suit yourself.|Sen bilirsin.
+My bad.|Benim hatam.
+No sweat.|Sorun değil.
+Fat chance.|Çok beklersin.
+Yeah right.|Tabii canım.
+Nice try.|İyi denemeydi.
+Piece of cake.|Çocuk oyuncağı.
+What the hell?|Bu ne lan?
+Oh crap!|Hay aksi!
+Damn it!|Kahretsin!
+Back off!|Geri çekil!
+We're screwed.|Hapı yuttuk.
+We're toast.|İşimiz bitti.
+It's a setup.|Bu bir tuzak.
+The coast is clear.|Ortalık temiz.
+Let's hit the road.|Hadi yola çıkalım.
+Let's call it a day.|Bugünlük bu kadar.
+I'm all ears.|Seni dinliyorum.
+Out of ammo!|Mermi bitti!
+Checkpoint reached.|Kontrol noktasına ulaşıldı.
+Quest completed.|Görev tamamlandı.
+Inventory full.|Envanter dolu.
+Fast travel|Hızlı seyahat
+Skill points|Yetenek puanları
+Save game|Oyunu kaydet
+Load game|Oyunu yükle
+Game over|Oyun bitti
+Respawn|Yeniden doğ
+Side quest|Yan görev
+Quick save|Hızlı kaydet
+Don't push your luck.|Şansını zorlama.
+You owe me one.|Bana bir iyilik borçlusun.
+l'm on it!|Ben hallederim!
+F0llow the road.|Yolu takip et.
+Mira: Are you there?|Mira: Orada mısın?
+Sam: Call me back.|Sam: Beni geri ara.
+River: We're late.|River: Geç kaldık.
+Rose: Wait here.|Rose: Burada bekle.
+June: I miss you.|June: Seni özledim.
+Faith: Let's go.|Faith: Hadi gidelim.
+Hunter: Take the stairs.|Hunter: Merdivenleri kullan.
+Max: It's over.|Max: Bitti.
+Jack: I know.|Jack: Biliyorum.
+May: Come home.|May: Eve gel.
+Can y0u see me?|Beni görebiliyor musun?
+l'll wait outside.|Dışarıda bekleyeceğim.
+l've seen this before.|Bunu daha önce gördüm.
+Iet's go home.|Hadi eve gidelim.
+Turn r1ght here.|Buradan sağa dön.
+Please he1p me!|Lütfen bana yardım et!
+I d0n't know.|Bilmiyorum.
+Don't f0llow me.|Peşimden gelme.
+Will you c0me back?|Geri dönecek misin?
+l can't swim.|Yüzme bilmiyorum.
+Do you trust me?|Bana güveniyor musun?
+The gate is locked.|Kapı kilitli.
+I lost the key.|Anahtarı kaybettim.
+We need a new plan.|Yeni bir plana ihtiyacımız var.
+Stay away from the edge.|Kenardan uzak dur.
+Leave the lights on.|Işıklar açık kalsın.
+I heard footsteps.|Ayak sesleri duydum.
+What's in the bag?|Çantada ne var?
+You look tired.|Yorgun görünüyorsun.
+I need a ride.|Beni bırakabilir misin?
+We have company.|Misafirimiz var.
+Keep it down.|Sessiz ol.
+That was close.|Ucuz atlattık.
+This is on you.|Bu senin suçun.
+Get in the car.|Arabaya bin.
+Meet me at the pier.|İskelede buluşalım.
+Where did he go?|Nereye gitti?
+I don't buy it.|Buna inanmıyorum.
+Watch your step.|Adımına dikkat et.
+It's too quiet.|Fazla sessiz.
+She lied to us.|Bize yalan söyledi.
+Find another way in.|Başka bir giriş bul.
+How much time do we have?|Ne kadar zamanımız var?
+I'm not leaving you.|Seni bırakmayacağım.
+You're bleeding.|Kanaman var.
+Can you walk?|Yürüyebiliyor musun?
+Take a deep breath.|Derin bir nefes al.
+We made it.|Başardık.
+I thought you were dead.|Öldüğünü sanmıştım.
+Don't look down.|Aşağı bakma.
+The bridge is gone.|Köprü yıkılmış.
+Did you see that?|Şunu gördün mü?
+What a mess.|Ne karmaşa.
+That was a joke.|Şaka yapmıştım.
+Very funny.|Çok komik.
+Keep the change.|Üstü kalsın.
+I'm broke.|Beş parasızım.
+You got lucky.|Şansın yaver gitti.
+Try again tomorrow.|Yarın tekrar dene.
+This one's on me.|Bu benden.
+I need more space.|Daha fazla yere ihtiyacım var.
+I'm sorry about your brother.|Kardeşin için üzgünüm.
+What do you mean?|Ne demek istiyorsun?
+The house is empty.|Ev boş.
+It's condemned.|Oturulamaz raporu var.
+No one lives there.|Orada kimse yaşamıyor.
+I can't believe it.|İnanamıyorum.
+Check your messages.|Mesajlarını kontrol et.
+Text me when you arrive.|Varınca bana yaz.
+My phone is dead.|Telefonumun şarjı bitti.
+I'll be there in five.|Beş dakikaya oradayım.
+What's the address?|Adres ne?
+Send me the location.|Konumu bana gönder.
+Why are you laughing?|Neden gülüyorsun?
+I forgot my wallet.|Cüzdanımı unuttum.
+That's not fair.|Bu haksızlık.
+It's a long story.|Uzun hikâye.
+Tell me the truth.|Bana gerçeği söyle.
+We can fix this.|Bunu düzeltebiliriz.
+Don't tell Mom.|Anneme söyleme.
+The train is leaving.|Tren kalkıyor.
+Where's the station?|İstasyon nerede?
+Get off at the next stop.|Bir sonraki durakta in.
+There's a storm coming.|Fırtına yaklaşıyor.
+The road is blocked.|Yol kapalı.
+We ran out of fuel.|Yakıtımız bitti.
+The engine is overheating.|Motor aşırı ısınıyor.
+Slow down!|Yavaşla!
+You missed the turn.|Dönüşü kaçırdın.
+We're going in circles.|Dönüp duruyoruz.
+Find the missing pages.|Kayıp sayfaları bul.
+Collect three crystals.|Üç kristal topla.
+Return to the village.|Köye dön.
+Talk to the merchant.|Tüccarla konuş.
+You need a higher level.|Seviyen yetersiz.
+Craft a healing potion.|İyileştirme iksiri üret.
+Open the map.|Haritayı aç.
+Choose a destination.|Bir varış noktası seç.
+Your health is low.|Canın azaldı.
+Not enough stamina.|Dayanıklılık yetersiz.
+Hold to interact.|Etkileşim için basılı tut.
+Press to continue.|Devam etmek için bas.
+Skip this scene?|Bu sahne atlansın mı?
+Unsaved progress will be lost.|Kaydedilmeyen ilerleme kaybolacak.
+Connection lost.|Bağlantı kesildi.
+Waiting for players.|Oyuncular bekleniyor.
+Your team won.|Takımın kazandı.
+Round two begins now.|İkinci tur başlıyor.
+The match ended in a draw.|Maç berabere bitti.
+New record!|Yeni rekor!
+What are the odds?|Bu ne tesadüf?
+I owe you an apology.|Sana bir özür borçluyum.
+Go easy on him.|Üstüne çok gitme.
+You scared me.|Beni korkuttun.
+It's none of your business.|Seni ilgilendirmez.
+I changed my mind.|Fikrimi değiştirdim.
+So far so good.|Şimdilik her şey yolunda.
+Don't get me wrong.|Beni yanlış anlama.
+It's up to you.|Karar senin.
+I'm just kidding.|Şaka yapıyorum.
+We're all in this together.|Hepimiz aynı gemideyiz.
+You're pulling my leg.|Benimle kafa buluyorsun.
+Over my dead body!|Ancak cesedimi çiğnersen!
+It's raining cats and dogs.|Bardaktan boşanırcasına yağmur yağıyor.
+Read between the lines.|Satır aralarını oku.
+Don't count on it.|Buna güvenme.
+I have a bad feeling about this.|İçimde kötü bir his var.
+Let's get out of here.|Buradan çıkalım.
+I could use a hand.|Biraz yardım iyi olur.
+It doesn't add up.|Bir şeyler tutmuyor.
+That rings a bell.|Tanıdık geldi.
+You know the drill.|Ne yapacağını biliyorsun.
+I was born ready.|Ben hazır doğdum.
+Long time no see.|Görüşmeyeli uzun zaman oldu.
+Just my luck.|Tam da benim şansım.
+The password has changed.|Şifre değişti.
+There's no signal.|Sinyal yok.
+The elevator is broken.|Asansör bozuk.
+Can we take a break?|Biraz ara verebilir miyiz?
+It's getting dark.|Hava kararıyor.
+I found a shortcut.|Bir kestirme buldum.
+We should split up.|Ayrılmalıyız.
+I'll take the first watch.|İlk nöbeti ben tutarım.
+Are we safe here?|Burada güvende miyiz?
+Leave before dawn.|Şafaktan önce ayrıl.
+The sun is rising.|Güneş doğuyor.
+You kept your promise.|Sözünü tuttun.
+This isn't goodbye.|Bu bir veda değil.
+Thanks for everything.|Her şey için teşekkürler.
+See you on the other side.|Diğer tarafta görüşürüz.
