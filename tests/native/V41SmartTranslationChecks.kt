@@ -11,6 +11,7 @@ import expo.modules.ps5translator.core.TranslationAttempts
 import expo.modules.ps5translator.core.TranslationCacheContext
 
 fun main() {
+  verify415()
   verifySmartTextMatcher()
   verifySmartCacheAndContextIsolation()
   verifySmartSubtitleScenarios()

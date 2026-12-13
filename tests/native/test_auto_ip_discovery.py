@@ -204,7 +204,7 @@ class AutoIpDiscoveryVerification(unittest.TestCase):
         out = [
             line
             for line in subprocess.check_output(
-                ["git", "diff", "--name-only", "17fb680"],
+                ["git", "diff", "--name-only", "17fb680", "de22afb4"],
                 cwd=ROOT,
                 text=True,
             ).splitlines()
@@ -225,6 +225,21 @@ class AutoIpDiscoveryVerification(unittest.TestCase):
             basename = Path(changed).name
             for protected in protected_patterns:
                 self.assertNotEqual(basename, protected, f"Protected feature file modified: {changed}")
+
+
+    def test_v415_preserves_discovery_pairing_and_billing(self) -> None:
+        paths = subprocess.check_output(
+            ["git", "diff", "--name-only", "de22afb4"], cwd=ROOT, text=True
+        ).splitlines()
+        for path in paths:
+            self.assertNotIn(Path(path).name, {
+                "ConsoleDdp.java", "ConsoleDiscovery.kt", "NetworkUtils.kt", "RemotePlayNative.kt",
+                "consoleRecords.ts", "connect.tsx", "TvDiscoveryCore.kt", "TvPairingSession.kt",
+                "TvServerProvider.tsx", "TvServerPanel.tsx", "ServerController.kt", "TvDiscovery.kt",
+                "SubtitleServerCore.kt", "SubtitleServerService.kt", "GoogleCloudTranslation.kt",
+                "TranslationProvider.kt", "OverlayTracker.kt", "SubtitleTracker.kt",
+            })
+            self.assertNotIn("billing", path.lower())
 
 
 if __name__ == "__main__":
