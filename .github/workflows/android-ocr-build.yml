@@ -124,7 +124,7 @@ jobs:
           curve=$(find "$cache/org.whispersystems/curve25519-java/0.5.0" -name "*.jar" -print -quit)
           test -f "$curve" && test -f "$socket" && test -f "$stdlib" && test -f "$logging"
           TIZEN_INTEROP_TEST="$GITHUB_WORKSPACE/companion-tv/tests/android-interop.cjs" KOTLIN_COMPILER_DIR="$compiler" NATIVE_TEST_CLASSPATH="$stdlib:$socket:$logging:$curve" bash tests/native/run_core_checks.sh
-      - name: Verify ARM64 APK and upgrade signature against build 17
+      - name: Verify ARM64 APK and upgrade signature against build 18
         if: github.ref == 'refs/heads/fix/v4.1.5-translation-stability'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -132,8 +132,8 @@ jobs:
           set -euo pipefail
           baseline="$RUNNER_TEMP/baseline"
           mkdir -p "$baseline"
-          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16683355720/zip" > "$baseline.zip"
-          echo "0af94b13c23abd87113f56dc1743b4fa79668cd7c5951e77758378a32d8a9fb3  $baseline.zip" | sha256sum -c -
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16701200622/zip" > "$baseline.zip"
+          echo "a160bc071dd923aa43295cdecd41e082758f07222d75ca7321174abdd8c1911c  $baseline.zip" | sha256sum -c -
           unzip -q "$baseline.zip" -d "$baseline"
           old=$(find "$baseline" -type f -name '*.apk' -print -quit)
           apk=frontend/android/app/build/outputs/apk/release/app-release.apk
@@ -151,8 +151,8 @@ jobs:
               return dict(re.findall(r"(\w+)='([^']*)'", line))
           old, new = sys.argv[1:]
           a, b = metadata(old), metadata(new)
-          assert (a["versionName"], a["versionCode"]) == ("4.1.4", "17"), a
-          assert (b["versionName"], b["versionCode"]) == ("4.1.5", "18"), b
+          assert (a["versionName"], a["versionCode"]) == ("4.1.5", "18"), a
+          assert (b["versionName"], b["versionCode"]) == ("4.1.6", "19"), b
           assert a["name"] == b["name"], "Package changed"
           with zipfile.ZipFile(new) as apk:
               assert {p.split("/")[1] for p in apk.namelist() if p.startswith("lib/") and p.endswith(".so")} == {"arm64-v8a"}

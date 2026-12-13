@@ -162,31 +162,6 @@ export default function SettingsScreen() {
 
       <SectionTitle title="Çeviri performansı" />
       <TranslationMetricsCard />
-      <SectionTitle title="Bağlantı ve arka plan" />
-      <Card>
-        <ToggleRow testID="auto-connect-toggle" label="Otomatik bağlantı" hint="Uygulama açılınca TV sunucusunu başlat; arka planda çalış açıksa cihaz yeniden başlayınca da başlatır" value={s.autoConnect} onChange={(v) => update({ autoConnect: v })} />
-        <ToggleRow testID="foreground-service-toggle" label="Arka planda çalış" hint="TV sunucusu kalıcı bildirimli foreground service olarak çalışır; ekran kapalıyken de devam eder" value={s.foregroundService} onChange={(v) => update({ foregroundService: v })} />
-        <ToggleRow testID="screen-on-toggle" label="Ekranı Açık Tut"
-          hint="Uygulama öndeyken aktif çeviri sırasında ekranın otomatik kapanmasını önler."
-          value={s.keepScreenOn} onChange={(v) => update({ keepScreenOn: v })} />
-        <ToggleRow testID="wifi-lock-toggle" label="Wi-Fi düşük gecikme kilidi" hint="Oturum sırasında Wi-Fi güç tasarrufunu engeller" value={s.keepWifiAwake} onChange={(v) => update({ keepWifiAwake: v })} />
-        <View style={{ gap: space.sm }}>
-          <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-            <Text style={styles.optTitle}>Pil optimizasyonu</Text>
-            <StatusBadge testID="battery-exempt-badge"
-              kind={!tv.available ? "native" : tv.batteryExempt ? "ready" : "idle"}
-              label={!tv.available ? undefined : tv.batteryExempt ? "Muaf" : "Kısıtlı olabilir"} />
-          </View>
-          <Text style={styles.meta}>Samsung pil yöneticisi uzun süre arka planda kalan uygulamaları uyutabilir. Muaf tutarsanız TV sunucusu ekran kapalıyken de kesintisiz çalışır.</Text>
-          {tv.available && !tv.batteryExempt ? (
-            <Button testID="battery-exempt-button" label="Pil optimizasyonundan muaf tut" icon="battery-charging-outline" variant="secondary" onPress={tv.requestBatteryExemption} />
-          ) : null}
-          <Notice kind="info" text="Samsung cihazlarda ayrıca: Ayarlar → Pil → Arka plan kullanım sınırları → 'Hiç uyutulmayan uygulamalar' listesine ekleyin." />
-        </View>
-        <Button testID="open-app-settings-button" label="Uygulama ayarlarını aç" icon="open-outline" variant="secondary" onPress={() => Linking.openSettings()} />
-        <Button testID="reset-settings-button" label="Varsayılanlara dön" icon="refresh-outline" variant="ghost"
-          onPress={() => update({ ...DEFAULT_SETTINGS, consoles: s.consoles, selectedConsoleId: s.selectedConsoleId, tvIp: s.tvIp })} />
-      </Card>
     </View>
   );
 
@@ -194,6 +169,33 @@ export default function SettingsScreen() {
     <View style={styles.root} testID="settings-screen">
       <ScreenHeader title="Ayarlar" subtitle="Değişiklikler otomatik kaydedilir" />
       <KeyboardAwareScrollView bottomOffset={24} keyboardShouldPersistTaps="handled" contentContainerStyle={[styles.content, { paddingBottom: bottomChrome + space.xl }]}>
+        <SectionTitle title="Bağlantı ve Arka Plan" />
+        <Card>
+          <ToggleRow testID="screen-on-toggle" label="Ekranı Açık Tut"
+            hint="Çeviri sırasında uygulama açıkken ekranın uykuya geçmesini önler. Ek izin gerekmez."
+            value={s.keepScreenOn} onChange={(v) => update({ keepScreenOn: v })} />
+        </Card>
+        <Card>
+          <ToggleRow testID="auto-connect-toggle" label="Otomatik bağlantı" hint="Uygulama açılınca TV sunucusunu başlat; arka planda çalış açıksa cihaz yeniden başlayınca da başlatır" value={s.autoConnect} onChange={(v) => update({ autoConnect: v })} />
+          <ToggleRow testID="foreground-service-toggle" label="Arka planda çalış" hint="TV sunucusu kalıcı bildirimli foreground service olarak çalışır; ekran kapalıyken de devam eder" value={s.foregroundService} onChange={(v) => update({ foregroundService: v })} />
+          <ToggleRow testID="wifi-lock-toggle" label="Wi-Fi düşük gecikme kilidi" hint="Oturum sırasında Wi-Fi güç tasarrufunu engeller" value={s.keepWifiAwake} onChange={(v) => update({ keepWifiAwake: v })} />
+          <View style={{ gap: space.sm }}>
+            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+              <Text style={styles.optTitle}>Pil optimizasyonu</Text>
+              <StatusBadge testID="battery-exempt-badge"
+                kind={!tv.available ? "native" : tv.batteryExempt ? "ready" : "idle"}
+                label={!tv.available ? undefined : tv.batteryExempt ? "Muaf" : "Kısıtlı olabilir"} />
+            </View>
+            <Text style={styles.meta}>Samsung pil yöneticisi uzun süre arka planda kalan uygulamaları uyutabilir. Muafiyet, TV sunucusunun arka planda çalışmasına yardımcı olabilir.</Text>
+            {tv.available && !tv.batteryExempt ? (
+              <Button testID="battery-exempt-button" label="Pil optimizasyonundan muaf tut" icon="battery-charging-outline" variant="secondary" onPress={tv.requestBatteryExemption} />
+            ) : null}
+            <Notice kind="info" text="TV sunucusu için bu ayar isteğe bağlıdır. Ekranı Açık Tut ayrı çalışır." />
+          </View>
+          <Button testID="open-app-settings-button" label="Uygulama ayarlarını aç" icon="open-outline" variant="secondary" onPress={() => Linking.openSettings()} />
+          <Button testID="reset-settings-button" label="Varsayılanlara dön" icon="refresh-outline" variant="ghost"
+            onPress={() => update({ ...DEFAULT_SETTINGS, consoles: s.consoles, selectedConsoleId: s.selectedConsoleId, tvIp: s.tvIp })} />
+        </Card>
         {wide ? (
           <View style={{ flexDirection: "row", gap: space.xl }}>
             {left}
