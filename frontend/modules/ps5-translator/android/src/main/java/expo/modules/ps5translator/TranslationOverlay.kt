@@ -43,7 +43,13 @@ internal object TranslationOverlay {
       manager = null
       return
     }
-    if (root != null && blocks == lastBlocks) return
+    if (root != null && blocks.size == lastBlocks.size && blocks.indices.all { index ->
+      val old = lastBlocks[index]
+      val next = blocks[index]
+      old.text == next.text && old.frameWidth == next.frameWidth && old.frameHeight == next.frameHeight &&
+        kotlin.math.abs(old.left - next.left) <= 4 && kotlin.math.abs(old.top - next.top) <= 4 &&
+        kotlin.math.abs(old.right - next.right) <= 4 && kotlin.math.abs(old.bottom - next.bottom) <= 4
+    }) return
     lastBlocks = blocks.toList()
     val layer = root ?: FrameLayout(context).also { container ->
       val params = WindowManager.LayoutParams(
@@ -62,7 +68,7 @@ internal object TranslationOverlay {
       manager = wm
       root = container
     }
-    layer.removeAllViews()
+    var used = 0
     val metrics = context.resources.displayMetrics
     val screenW = metrics.widthPixels
     val screenH = metrics.heightPixels
@@ -77,8 +83,8 @@ internal object TranslationOverlay {
         .coerceAtLeast((90 * density).toInt()).coerceAtMost(screenW - x)
       val height = ((block.bottom - block.top) * scaleY).toInt()
         .coerceAtLeast((32 * density).toInt()).coerceAtMost(screenH - y)
-      val label = TextView(context).apply {
-        text = block.text
+      val label = (layer.getChildAt(used) as? TextView ?: TextView(context)).apply {
+        if (text.toString() != block.text) text = block.text
         setTextColor(Color.WHITE)
         setBackgroundColor(Color.argb(235, 12, 12, 12))
         textSize = 14f
@@ -86,10 +92,15 @@ internal object TranslationOverlay {
         setPadding((4 * density).toInt(), 0, (4 * density).toInt(), 0)
         maxLines = 5
       }
-      layer.addView(label, FrameLayout.LayoutParams(width, height).apply {
+      if (Build.VERSION.SDK_INT >= 26) label.setAutoSizeTextTypeUniformWithConfiguration(
+        8, 16, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
+      val layout = FrameLayout.LayoutParams(width, height).apply {
         leftMargin = x
         topMargin = y
-      })
+      }
+      if (label.parent == null) layer.addView(label, layout) else label.layoutParams = layout
+      used++
     }
+    while (layer.childCount > used) layer.removeViewAt(layer.childCount - 1)
   }
 }

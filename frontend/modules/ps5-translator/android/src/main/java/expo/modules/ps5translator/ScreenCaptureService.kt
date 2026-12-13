@@ -122,6 +122,7 @@ class ScreenCaptureService : Service() {
     reader?.close()
     projection?.stop()
     ScreenCaptureFrames.latest = null
+    BackgroundTranslator.stop(applicationContext)
     thread.quitSafely()
     super.onDestroy()
   }

@@ -107,7 +107,7 @@ internal class PhoneScreen {
 
   data class Message(
     val id: Long, val source: String, val key: String, val rect: FrameRect, val imageKey: Long,
-    val verifiedAt: Long, val translated: String? = null,
+    val verifiedAt: Long, val translated: String? = null, val missed: Boolean = false,
   )
 
   private data class Match(val index: Int, val message: Message, val distance: Double)
@@ -125,6 +125,7 @@ internal class PhoneScreen {
     previousProbe = current
     val before = reference
     if (before == null || !current.compatible(before)) return Scan(current, emptyList())
+    if (messages.any { it.missed } || (messages.isEmpty() && now - lastFullAt >= 1500L)) return Scan(current, emptyList())
     val dirty = current.changes(before)
     if (dirty.isEmpty()) {
       unreliableSince = null
@@ -192,14 +193,14 @@ internal class PhoneScreen {
       val old = matched[index]
       val rect = old?.rect?.follow(block.rect) ?: block.rect
       val imageKey = scan.image.regionKey(rect)
-      next.add(old?.copy(rect = rect, imageKey = imageKey, verifiedAt = now)
+      next.add(old?.copy(rect = rect, imageKey = imageKey, verifiedAt = now, missed = false)
         ?: Message(++nextId, block.text, memoryText(block.text), rect, imageKey, now))
     }
     // OCR can miss an unchanged message sharing a crop with a new message.
     for (old in remaining) {
       if (next.size == MAX_MESSAGES) break
-      if (scan.image.regionKey(old.rect) == old.imageKey && blocks.none { it.rect.overlap(old.rect) > .55 }) {
-        next.add(old.copy(verifiedAt = now))
+      if (!old.missed && scan.image.regionKey(old.rect) == old.imageKey && blocks.none { it.rect.overlap(old.rect) > .55 }) {
+        next.add(old.copy(verifiedAt = now, missed = true))
       }
     }
     messages = next.sortedBy { it.id }

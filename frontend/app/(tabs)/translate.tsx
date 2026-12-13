@@ -2,7 +2,8 @@ import { Ionicons } from "@react-native-vector-icons/ionicons";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { requireOptionalNativeModule } from "expo";
-import { ActivityIndicator, RefreshControl, Text, useWindowDimensions, View } from "react-native";
+import { useSettings } from "@/src/settings";
+import { ActivityIndicator, Alert, RefreshControl, Text, useWindowDimensions, View } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -17,6 +18,7 @@ import { makeStyles, useTheme } from "@/src/theme";
 
 export default function TranslateScreen() {
   const styles = useStyles();
+  const { settings } = useSettings();
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const bottomChrome = usesNativeTabs ? insets.bottom : 0;
@@ -32,7 +34,7 @@ export default function TranslateScreen() {
     hasOverlayPermission(): Promise<boolean>;
     requestOverlayPermission(): Promise<void>;
     startScreenCapture(): Promise<void>;
-    startBackgroundTranslation(): Promise<void>;
+    startBackgroundTranslation(options: string): Promise<void>;
     stopBackgroundTranslation(): Promise<void>;
     getBackgroundTranslationStatus(): Promise<{status: string; enabled: boolean; english: string; turkish: string}>;
     stopScreenCapture(): Promise<void>;
@@ -45,6 +47,7 @@ export default function TranslateScreen() {
       try {
         const result = await nativeCapture.getBackgroundTranslationStatus();
         setBackgroundStatus(result.status);
+        if (!result.enabled) setCaptureOn(false);
       } catch (e) { setOcrError(String(e)); }
     }, 2500);
     return () => clearInterval(timer);
@@ -112,11 +115,26 @@ export default function TranslateScreen() {
                   setOcrError("Önce ekran üstü gösterim iznini verin.");
                   return;
                 }
-                await nativeCapture?.startBackgroundTranslation();
+                const { engine, glossary, dailyCharacters, monthlyCharacters, translationSystem } = settings;
+                if (engine === "google_cloud") {
+                  const confirmed = await new Promise<boolean>(resolve => Alert.alert(
+                    "Google Cloud ile ekran çevirisi",
+                    "Ekranda okunan metinler Google Cloud’a gönderilir ve API kullanımı ücretli olabilir.",
+                    [{ text: "İptal", onPress: () => resolve(false) }, { text: "Başlat", onPress: () => resolve(true) }],
+                    { cancelable: false },
+                  ));
+                  if (!confirmed) return;
+                }
+                await nativeCapture?.startBackgroundTranslation(JSON.stringify({
+                  engine, glossary, dailyCharacters, monthlyCharacters, translationSystem,
+                }));
                 await nativeCapture?.startScreenCapture();
                 setOcrError("");
                 setCaptureOn(true);
-              } catch (e) { setOcrError(String(e)); }
+              } catch (e) {
+                await nativeCapture?.stopBackgroundTranslation().catch(() => {});
+                setOcrError(String(e));
+              }
             }} style={{ flex: 1 }} />
           <Button label="Durdur" icon="stop-circle-outline" variant="secondary"
             disabled={!captureOn}

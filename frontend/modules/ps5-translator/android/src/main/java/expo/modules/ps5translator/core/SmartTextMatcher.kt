@@ -40,6 +40,8 @@ internal object SmartTextMatcher {
     val cleaned = normalizeDisplay(raw).lowercase(Locale.ROOT)
     if (cleaned.isEmpty()) return ""
     val tokens = wordPattern.findAll(cleaned).map { it.value }.toList()
+    // Preserve numeric separators and signs in cache keys (1.5, 1:5 and -15 differ).
+    if (cleaned.any(Char::isDigit)) return cleaned.trimEnd('.', '!', '?', ',')
     return if (tokens.isEmpty()) cleaned else tokens.joinToString(" ")
   }
 
@@ -103,6 +105,7 @@ internal object SmartTextMatcher {
     val ca = canonicalKey(a)
     val cb = canonicalKey(b)
     if (ca == cb) return true
+    if (a.any(Char::isDigit) || b.any(Char::isDigit)) return false
     if (ca.isEmpty() || cb.isEmpty()) return false
 
     // Guard 3: Numeric tokens must match identically.

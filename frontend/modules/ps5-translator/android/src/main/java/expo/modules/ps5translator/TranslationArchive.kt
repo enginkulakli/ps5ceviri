@@ -65,7 +65,7 @@ internal class TranslationArchive private constructor(context: Context) : SQLite
       readableDatabase.rawQuery(
         "SELECT translated,curated FROM records WHERE game=? AND lang='en' AND normalized=? AND (curated=1 OR version=?)" +
           filters + " ORDER BY curated DESC, engine=? DESC, id DESC", (args + key.engine).toTypedArray(),
-       ).use { rows ->
+      ).use { rows ->
         while (rows.moveToNext()) {
           val text = rows.getString(0)
           if (rows.getInt(1) == 1 || TranslationQuality.usable(key.source, text)) return text

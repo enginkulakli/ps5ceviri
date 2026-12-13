@@ -51,6 +51,9 @@ internal class SmartPhoneTracker(
     previousProbe = current
     val before = reference
     if (before == null || !current.compatible(before)) return PhoneScreen.Scan(current, emptyList())
+    if (blocks.any { it.missed > 0 } || (blocks.isEmpty() && now - lastFullAt >= 1500L)) {
+      return PhoneScreen.Scan(current, emptyList())
+    }
     val dirty = current.changes(before)
     if (dirty.isEmpty()) {
       unreliableSince = null
@@ -253,7 +256,7 @@ internal class SmartPhoneTracker(
       val overwritten = incoming.any { it.rect.overlap(old.rect) > 0.45 }
       if (overwritten) continue
       val samePixels = scan != null && old.snapshot != null && scan.image.regionSimilar(old.snapshot, old.rect)
-      if (samePixels) {
+      if (samePixels && old.missed == 0 && scan?.full == false) {
         next.add(old.copy(verifiedAt = now, missed = 0))
       } else if (old.missed + 1 < maxMissedScans && now - old.verifiedAt < missGraceMs) {
         next.add(old.copy(missed = old.missed + 1))

@@ -21,7 +21,7 @@ export function RemotePlayProvider({ children }: { children: ReactNode }) {
   const tv = useTvServer();
   const [status, replaceStatus] = useState<RemotePlayStatus | null>(null);
   const setStatus = useCallback((next: RemotePlayStatus) => {
-    replaceStatus(prev => !prev || next.revision >= prev.revision ? next : prev);
+    replaceStatus(prev => !prev || next.revision > prev.revision ? next : prev);
   }, []);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);

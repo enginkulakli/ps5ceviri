@@ -26,8 +26,11 @@ internal object ScreenTextRecognizer {
     try {
       val image = InputImage.fromBitmap(bitmap, 0)
       val result = Tasks.await(recognizer.process(image), 15, TimeUnit.SECONDS)
-      return ArrayList(result.textBlocks.map { block ->
-        val rect = block.boundingBox ?: Rect()
+      return ArrayList(result.textBlocks.mapNotNull { block ->
+        val rect = block.boundingBox?.takeUnless { it.isEmpty } ?: Rect().apply {
+          block.lines.forEach { line -> line.boundingBox?.let { union(it) } }
+        }
+        if (!rect.intersect(0, 0, bitmap.width, bitmap.height)) return@mapNotNull null
         android.os.Bundle().apply {
           putString("text", block.text)
           putInt("left", rect.left)

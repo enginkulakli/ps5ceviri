@@ -136,6 +136,16 @@ internal object TvOverlayLayout {
       }.sortedBy { it.id }
     }
 
+    // Keep the wire rectangle inside the source message. Tizen owns font sizing and wrapping.
+    fun arrangeAnchored(boxes: List<OverlayBox>): List<OverlayBox> {
+      return boxes.sortedBy { it.id }.map { box ->
+        val source = box.rect
+        val width = minOf(source.w, MAX_WIRE_WIDTH)
+        box.copy(rect = FrameRect((source.cx - width / 2).coerceIn(0.0, 1 - width),
+          source.y, width, minOf(source.h, .32, 1 - source.y)))
+      }
+    }
+
     fun clear() = pinned.clear()
   }
 

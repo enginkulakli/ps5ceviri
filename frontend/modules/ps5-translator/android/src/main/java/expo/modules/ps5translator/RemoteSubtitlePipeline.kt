@@ -227,12 +227,15 @@ internal class RemoteSubtitlePipeline(
     }
   }
 
+  private var nextPhoneAudit = 0L
+
   private fun processPhone(image: Image, frameStarted: Long) {
     val now = SystemClock.elapsedRealtime()
     lastScanAt = now
     val signature = image.phoneSignature()
     val useSmart = smartMode
-    val scan = if (useSmart) smartPhone.inspect(signature, now) else phone.inspect(signature, now)
+    val change = if (useSmart) smartPhone.inspect(signature, now) else phone.inspect(signature, now)
+    val scan = if (now >= nextPhoneAudit) PhoneScreen.Scan(signature, emptyList()) else change
     TranslationMetrics.record("phoneProbe", frameStarted)
     if (scan == null) return
     val regions = if (scan.full) listOf(FrameRect(0.0, 0.0, 1.0, 1.0)) else scan.regions
@@ -253,6 +256,7 @@ internal class RemoteSubtitlePipeline(
         update { it.copy(ocr = "Telefon modu metni okuyamadı") }
         return
       }
+      if (scan.full) nextPhoneAudit = SystemClock.elapsedRealtime() + 5000L
       videoWidth = signature.width
       videoHeight = signature.height
       if (useSmart) {
@@ -422,7 +426,7 @@ internal class RemoteSubtitlePipeline(
         (line.confidence > 0 && line.confidence < minConfidence) ||
         bounds.height() < maxOf(7, height / 30)) return@filter false
       val x = bounds.exactCenterX() / width
-      if ((x < .17 && bounds.right < width * .24) || (x > .83 && bounds.left > width * .76)) return@filter false
+      if (line.confidence >= .8f && text.count(Char::isLetter) >= 4) return@filter true
       !hud.isStatic(text, x, bounds.exactCenterY() / height, now)
     }
     val anchor = lines.minByOrNull { line ->
@@ -434,7 +438,7 @@ internal class RemoteSubtitlePipeline(
       val b = line.boundingBox!!
       kotlin.math.abs(b.centerX() - anchorBounds.centerX()) <= width / 5 &&
         kotlin.math.abs(b.centerY() - anchorBounds.centerY()) <= maxOf(b.height(), anchorBounds.height()) * 2
-    }.sortedBy { it.boundingBox!!.top }.take(3)
+    }.sortedWith(compareBy({ it.boundingBox!!.top }, { it.boundingBox!!.left })).take(3)
     val source = cleanOcr(included.joinToString("\n") { it.text }).take(420)
     val reliable = anchorBounds.exactCenterX() / width in .28f.. .72f &&
       included.all { it.confidence >= .80f && it.boundingBox!!.height() >= maxOf(8, height / 24) }
@@ -484,7 +488,8 @@ internal class RemoteSubtitlePipeline(
       }
       val boxes = lastLayout.map { placed -> placed.copy(ttlMs = live.first { it.id == placed.id }.ttlMs) }
       val changed = boxes.map { it.copy(ttlMs = 0) } != previousOverlay.map { it.copy(ttlMs = 0) }
-      if (changed || (boxes.isNotEmpty() && now >= tvOverlayExpires - maxOf(300, scanInterval + 100))) {
+      if (changed || (boxes.isNotEmpty() && now >= tvOverlayExpires - maxOf(200, scanInterval + 50) &&
+        live.minOf { it.ttlMs } + now > tvOverlayExpires)) {
         val sentAt = System.nanoTime()
         val clients = ServerController.core.sendOverlay(OverlayMessage(videoWidth, videoHeight, boxes))
         if (ScreenOcrDiagnostics.enabled) ScreenOcrDiagnostics.published(boxes, clients)
@@ -512,7 +517,8 @@ internal class RemoteSubtitlePipeline(
       now, options.ttlMs, options.minimumMs)
     caption = shown
     if (shown == null) {
-      previous?.let { ServerController.core.clearIfCurrent(it.text) }
+      if (previous != null) ServerController.core.clearIfCurrent(previous.text)
+      if (source.isEmpty()) update { it.copy(turkish = "", english = "") }
     } else if (shown !== previous || (shown.source == source &&
         now - shown.sentAt >= minOf(850, options.ttlMs / 2))) {
       publishCaption(shown, now)
@@ -529,7 +535,7 @@ internal class RemoteSubtitlePipeline(
     val changed = inputs != lastLayoutInputs
     if (changed) {
       lastLayoutInputs = inputs
-      lastLayout = phoneLayout.arrange(inputs)
+      lastLayout = phoneLayout.arrangeAnchored(inputs)
     }
     if (changed || (lastLayout.isNotEmpty() && now >= tvOverlayExpires)) {
       val started = System.nanoTime()
@@ -557,7 +563,7 @@ internal class RemoteSubtitlePipeline(
     val changed = inputs != lastLayoutInputs
     if (changed) {
       lastLayoutInputs = inputs
-      lastLayout = phoneLayout.arrange(inputs)
+      lastLayout = phoneLayout.arrangeAnchored(inputs)
     }
     if (changed || (lastLayout.isNotEmpty() && now >= tvOverlayExpires)) {
       val started = System.nanoTime()
@@ -593,7 +599,8 @@ internal class RemoteSubtitlePipeline(
     }
     val boxes = lastLayout.map { placed -> placed.copy(ttlMs = live.first { it.id == placed.id }.ttlMs) }
     val changed = boxes.map { it.copy(ttlMs = 0) } != previousOverlay.map { it.copy(ttlMs = 0) }
-    if (changed || (boxes.isNotEmpty() && now >= tvOverlayExpires - maxOf(300, scanInterval + 100))) {
+    if (changed || (boxes.isNotEmpty() && now >= tvOverlayExpires - maxOf(200, scanInterval + 50) &&
+        live.minOf { it.ttlMs } + now > tvOverlayExpires)) {
       val sentAt = System.nanoTime()
       val clients = ServerController.core.sendOverlay(OverlayMessage(videoWidth, videoHeight, boxes))
       if (ScreenOcrDiagnostics.enabled) ScreenOcrDiagnostics.published(boxes, clients)
@@ -625,7 +632,8 @@ internal class RemoteSubtitlePipeline(
       now, options.ttlMs, options.minimumMs)
     caption = shown
     if (shown == null) {
-      previous?.let { ServerController.core.clearIfCurrent(it.text) }
+      if (previous != null) ServerController.core.clearIfCurrent(previous.text)
+      if (source.isEmpty()) update { it.copy(turkish = "", english = "") }
     } else if (shown !== previous || (shown.source == source &&
         now - shown.sentAt >= minOf(850, options.ttlMs / 2))) {
       publishCaption(shown, now)
@@ -842,6 +850,7 @@ internal class RemoteSubtitlePipeline(
   fun resetStream() {
     scanEpoch++
     retries.clear()
+    nextPhoneAudit = 0L
     lastScanAt = 0L
     handler.removeCallbacks(tick)
     inFlight.clear()

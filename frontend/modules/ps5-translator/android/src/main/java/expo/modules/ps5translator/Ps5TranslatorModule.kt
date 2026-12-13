@@ -104,8 +104,8 @@ class Ps5TranslatorModule : Module() {
       context.stopService(Intent(context, ScreenCaptureService::class.java))
     }
 
-    AsyncFunction("startBackgroundTranslation") {
-      BackgroundTranslator.start(context.applicationContext)
+    AsyncFunction("startBackgroundTranslation") { json: String ->
+      BackgroundTranslator.start(context.applicationContext, TranslationOptions.parse(json))
     }
 
     AsyncFunction("stopBackgroundTranslation") {

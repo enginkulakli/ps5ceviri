@@ -73,7 +73,7 @@ export interface Ps5TranslatorNativeModule {
   requestOverlayPermission(): Promise<void>;
   showTranslationOverlay(text: string): Promise<void>;
   startScreenCapture(): Promise<void>;
-  startBackgroundTranslation(): Promise<void>;
+  startBackgroundTranslation(options: string): Promise<void>;
   stopBackgroundTranslation(): Promise<void>;
   setTranslationSystem(system: "classic" | "smart"): Promise<void>;
   getBackgroundTranslationStatus(): Promise<{enabled: boolean; status: string; english: string; turkish: string}>;

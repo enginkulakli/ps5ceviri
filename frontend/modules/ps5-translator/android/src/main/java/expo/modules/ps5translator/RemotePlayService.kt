@@ -285,7 +285,8 @@ class RemotePlayService : Service() {
   }
 
   private fun update(transform: (RemotePlayStatus) -> RemotePlayStatus) {
-    status = transform(status).copy(revision = status.revision + 1)
+    val next = transform(status)
+    if (next != status) status = next.copy(revision = status.revision + 1)
   }
 
   private fun acquireLocks(keepWifiAwake: Boolean) {

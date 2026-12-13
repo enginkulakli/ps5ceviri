@@ -4,27 +4,18 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
-import com.google.android.gms.tasks.Tasks
-import com.google.mlkit.common.model.DownloadConditions
-import com.google.mlkit.nl.translate.TranslateLanguage
-import com.google.mlkit.nl.translate.Translation
-import com.google.mlkit.nl.translate.Translator
-import com.google.mlkit.nl.translate.TranslatorOptions
+import expo.modules.ps5translator.core.GameGlossary
+import expo.modules.ps5translator.core.TranslationQuality
+import expo.modules.ps5translator.core.TranslationRetries
 import expo.modules.ps5translator.core.DetectedText
 import expo.modules.ps5translator.core.FrameRect
 import expo.modules.ps5translator.core.SmartPhoneTracker
 import expo.modules.ps5translator.core.SmartTranslationCache
 import expo.modules.ps5translator.core.TranslationCacheContext
 import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
-/**
- * Native OCR + offline EN→TR pipeline for MediaProjection screen capture.
- * Classic mode preserves the exact 4.0.2 behavior; Smart mode enables block tracking,
- * semantic-safe cache reuse, and self-OCR feedback loop prevention.
- */
 internal object BackgroundTranslator {
   private val executor = Executors.newSingleThreadExecutor()
   private val busy = AtomicBoolean(false)
@@ -37,14 +28,18 @@ internal object BackgroundTranslator {
   @Volatile var lastTurkish = ""
   @Volatile private var lastProcessed = 0L
   @Volatile private var lastDetected = 0L
-  private var translator: Translator? = null
-  private var ready = false
+  private var provider: TranslationProvider? = null
+  private var glossary = GameGlossary(emptyList())
+  private val retries = TranslationRetries()
+  private val pending = mutableSetOf<String>()
+  private var cloud = false
+  @Volatile private var ready = false
   private val cache = object : LinkedHashMap<String, String>(128, 0.75f, true) {
     override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?) = size > 150
   }
   private val smartTracker = SmartPhoneTracker(maxMessages = 24, maxMissedScans = 2, missGraceMs = 2400L)
   private val smartCache = SmartTranslationCache(maxEntries = 384, maxTotalChars = 120_000)
-  private val smartContext = TranslationCacheContext(sourceLang = "en", targetLang = "tr", engine = "offline", gameId = "screen")
+  private var smartContext = TranslationCacheContext(sourceLang = "en", targetLang = "tr", engine = "offline", gameId = "screen")
   private var activeOverlays: List<Pair<String, FrameRect>> = emptyList()
 
   fun setSmartMode(enabledSmart: Boolean) {
@@ -57,39 +52,64 @@ internal object BackgroundTranslator {
     }
   }
 
-  fun start(context: Context) {
+  fun start(context: Context, options: TranslationOptions) {
+    systemEpoch.incrementAndGet()
     enabled = true
-    status = if (ready) "running" else "downloading_model"
+    ready = false
+    smartMode = options.system == TranslationSystem.SMART
+    status = "preparing"
     executor.execute {
-      try {
-        if (translator == null) {
-          translator = Translation.getClient(
-            TranslatorOptions.Builder()
-              .setSourceLanguage(TranslateLanguage.ENGLISH)
-              .setTargetLanguage(TranslateLanguage.TURKISH)
-              .build()
-          )
-        }
-        Tasks.await(
-          translator!!.downloadModelIfNeeded(DownloadConditions.Builder().build()),
-          180, TimeUnit.SECONDS
-        )
-        ready = true
+      provider?.close()
+      val selected = options.engine.provider(context, options.cloudLimits)
+      provider = selected
+      glossary = GameGlossary(options.glossary)
+      cloud = options.engine == EngineId.GOOGLE_CLOUD
+      smartContext = TranslationCacheContext(engine = options.engine.key, gameId = "screen")
+      cache.clear()
+      smartCache.clear()
+      smartTracker.clear()
+      activeOverlays = emptyList()
+      pending.clear()
+      retries.clear()
+      selected.prepare().addOnCompleteListener(executor) { task ->
+        if (!enabled || selected !== provider) return@addOnCompleteListener
+        ready = task.isSuccessful
+        status = if (ready) "running" else "model_error: ${task.exception?.message}"
+      }
+    }
+  }
+
+  // Only a fresh OCR pass can place a completed result on screen.
+  private fun request(source: String, epoch: Long) {
+    val now = android.os.SystemClock.elapsedRealtime()
+    if (pending.size >= 3 || retries.blocked(source, now) || !pending.add(source)) return
+    val selected = checkNotNull(provider)
+    selected.translate(TranslationRequest(source, glossary)).addOnCompleteListener(executor) { task ->
+      if (selected !== provider || !enabled) return@addOnCompleteListener
+      pending.remove(source)
+      if (epoch != systemEpoch.get()) return@addOnCompleteListener
+      val text = if (task.isSuccessful) task.result.trim() else ""
+      if (TranslationQuality.usable(source, text, glossary)) {
+        cache[source] = text
+        smartCache.put(smartContext, source, text)
         status = "running"
-      } catch (e: Exception) {
-        status = "model_error: ${e.message}"
-        Log.e("BackgroundTranslator", "Offline model unavailable", e)
+      } else {
+        retries.fail(source, android.os.SystemClock.elapsedRealtime(), cloud)
+        status = "translation_error"
       }
     }
   }
 
   fun stop(context: Context) {
     enabled = false
+    ready = false
     status = "stopped"
     lastEnglish = ""
     lastTurkish = ""
     systemEpoch.incrementAndGet()
     executor.execute {
+      provider?.close()
+      provider = null
       smartTracker.clear()
       activeOverlays = emptyList()
     }
@@ -99,7 +119,7 @@ internal object BackgroundTranslator {
   fun process(context: Context, frame: String) {
     if (!enabled || !ready || !busy.compareAndSet(false, true)) return
     val now = android.os.SystemClock.elapsedRealtime()
-    val minSpacing = if (smartMode) 1100L else 1600L
+    val minSpacing = 800L
     if (now - lastProcessed < minSpacing) {
       busy.set(false)
       return
@@ -127,11 +147,13 @@ internal object BackgroundTranslator {
       if (source.length < 2 || !source.any(Char::isLetter)) null
       else source to block
     }.take(24)
+    retries.retain(detected.mapTo(hashSetOf()) { it.first })
     if (detected.isEmpty()) {
       if (android.os.SystemClock.elapsedRealtime() - lastDetected > 2500) {
         lastEnglish = ""
         lastTurkish = ""
         Handler(Looper.getMainLooper()).post {
+          if (!enabled || epoch != systemEpoch.get()) return@post
           runCatching { TranslationOverlay.showBlocks(context, emptyList()) }
         }
       }
@@ -141,10 +163,11 @@ internal object BackgroundTranslator {
     val positioned = ArrayList<TranslationOverlay.Block>()
     for ((source, block) in detected) {
       if (!enabled || epoch != systemEpoch.get()) return
-      val translated = cache[source] ?: Tasks.await(
-        translator!!.translate(source), 12, TimeUnit.SECONDS
-      ).also { cache[source] = it }
-      if (translated.isBlank()) continue
+      val translated = cache[source] ?: smartCache.lookup(smartContext, source)
+      if (translated == null) {
+        request(source, epoch)
+        continue
+      }
       positioned.add(TranslationOverlay.Block(
         translated,
         block.getInt("left"), block.getInt("top"),
@@ -156,6 +179,7 @@ internal object BackgroundTranslator {
     lastEnglish = detected.joinToString("\n") { it.first }.take(600)
     lastTurkish = positioned.joinToString("\n") { it.text }.take(600)
     Handler(Looper.getMainLooper()).post {
+      if (!enabled || epoch != systemEpoch.get()) return@post
       runCatching { TranslationOverlay.showBlocks(context, positioned) }
         .onFailure { status = "overlay_error: ${it.message}" }
     }
@@ -189,13 +213,16 @@ internal object BackgroundTranslator {
       activeOverlays = activeOverlays,
     )
 
+    smartTracker.applyCachedTranslations { smartCache.lookup(smartContext, it) }
     val visible = smartTracker.visible()
+    retries.retain(visible.mapTo(hashSetOf()) { it.source })
     if (visible.isEmpty()) {
       if (now - lastDetected > 2500) {
         lastEnglish = ""
         lastTurkish = ""
         activeOverlays = emptyList()
         Handler(Looper.getMainLooper()).post {
+          if (!enabled || epoch != systemEpoch.get()) return@post
           runCatching { TranslationOverlay.showBlocks(context, emptyList()) }
         }
       }
@@ -206,22 +233,14 @@ internal object BackgroundTranslator {
     for (block in visible) {
       if (!enabled || epoch != systemEpoch.get()) return
       if (block.translated != null) continue
-      val cached = smartCache.lookup(smartContext, block.source)
-      val translated = if (cached != null) {
-        cached
-      } else {
-        Tasks.await(translator!!.translate(block.source), 12, TimeUnit.SECONDS).trim()
-          .also { if (it.isNotEmpty()) smartCache.put(smartContext, block.source, it) }
-      }
-      if (translated.isNotEmpty()) {
-        smartTracker.applyDelayedTranslation(block.id, block.generation, block.source, translated)
-      }
+      request(block.source, epoch)
     }
     if (!enabled || epoch != systemEpoch.get()) return
 
     val updated = smartTracker.visible()
-    val w = if (frameW > 0) frameW else 1080
-    val h = if (frameH > 0) frameH else 1920
+    if (frameW == 0 || frameH == 0) return
+    val w = frameW
+    val h = frameH
     val positioned = updated.mapNotNull { block ->
       val tr = block.translated?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
       TranslationOverlay.Block(
@@ -238,6 +257,7 @@ internal object BackgroundTranslator {
     lastEnglish = updated.joinToString("\n") { it.source }.take(600)
     lastTurkish = positioned.joinToString("\n") { it.text }.take(600)
     Handler(Looper.getMainLooper()).post {
+      if (!enabled || epoch != systemEpoch.get()) return@post
       runCatching { TranslationOverlay.showBlocks(context, positioned) }
         .onFailure { status = "overlay_error: ${it.message}" }
     }
