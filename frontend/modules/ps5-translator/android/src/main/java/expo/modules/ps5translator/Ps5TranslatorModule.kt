@@ -90,6 +90,7 @@ class Ps5TranslatorModule : Module() {
     AsyncFunction("setKeepScreenOn") { enabled: Boolean ->
       mainHandler.post {
         keepScreenOn = enabled
+        foreground = appContext.currentActivity?.hasWindowFocus() == true || foreground
         refreshScreenFlag()
       }
       Unit

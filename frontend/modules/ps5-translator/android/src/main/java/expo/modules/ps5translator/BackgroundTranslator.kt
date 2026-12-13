@@ -33,6 +33,12 @@ internal object BackgroundTranslator {
   private val retries = TranslationRetries()
   private val pending = mutableSetOf<String>()
   private var cloud = false
+  private var lastFrame: String? = null
+  private var lastOcr = emptyList<android.os.Bundle>()
+  private var lastOcrAt = 0L
+  private var emptyReads = 0
+  private val main = Handler(Looper.getMainLooper())
+  private var refresh: Runnable? = null
   @Volatile private var ready = false
   private val cache = object : LinkedHashMap<String, String>(128, 0.75f, true) {
     override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?) = size > 150
@@ -59,6 +65,11 @@ internal object BackgroundTranslator {
     smartMode = options.system == TranslationSystem.SMART
     status = "preparing"
     executor.execute {
+      refresh?.let { main.removeCallbacks(it) }
+      refresh = null
+      emptyReads = 0
+      lastFrame = null
+      lastOcr = emptyList()
       provider?.close()
       val selected = options.engine.provider(context, options.cloudLimits)
       provider = selected
@@ -74,13 +85,14 @@ internal object BackgroundTranslator {
       selected.prepare().addOnCompleteListener(executor) { task ->
         if (!enabled || selected !== provider) return@addOnCompleteListener
         ready = task.isSuccessful
+        if (ready) ScreenCaptureFrames.latest?.let { process(context, it, forced = true) }
         status = if (ready) "running" else "model_error: ${task.exception?.message}"
       }
     }
   }
 
   // Only a fresh OCR pass can place a completed result on screen.
-  private fun request(source: String, epoch: Long) {
+  private fun request(context: Context, source: String, epoch: Long) {
     val now = android.os.SystemClock.elapsedRealtime()
     if (pending.size >= 3 || retries.blocked(source, now) || !pending.add(source)) return
     val selected = checkNotNull(provider)
@@ -97,6 +109,19 @@ internal object BackgroundTranslator {
         retries.fail(source, android.os.SystemClock.elapsedRealtime(), cloud)
         status = "translation_error"
       }
+      // MediaProjection may stop delivering frames on a still screen.
+      refresh?.let { main.removeCallbacks(it) }
+      val next = Runnable {
+        if (enabled && epoch == systemEpoch.get()) {
+          ScreenCaptureFrames.latest?.let { process(context, it, forced = true) }
+        }
+      }
+      refresh = next
+      val delay = if (text.isNotEmpty() && status == "running") 80L
+        else retries.next(android.os.SystemClock.elapsedRealtime())?.let {
+          (it - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(80L)
+        } ?: 80L
+      main.postDelayed(next, delay)
     }
   }
 
@@ -108,6 +133,11 @@ internal object BackgroundTranslator {
     lastTurkish = ""
     systemEpoch.incrementAndGet()
     executor.execute {
+      refresh?.let { main.removeCallbacks(it) }
+      refresh = null
+      emptyReads = 0
+      lastFrame = null
+      lastOcr = emptyList()
       provider?.close()
       provider = null
       smartTracker.clear()
@@ -116,11 +146,11 @@ internal object BackgroundTranslator {
     Handler(Looper.getMainLooper()).post { runCatching { TranslationOverlay.show(context, "") } }
   }
 
-  fun process(context: Context, frame: String) {
+  fun process(context: Context, frame: String, forced: Boolean = false) {
     if (!enabled || !ready || !busy.compareAndSet(false, true)) return
     val now = android.os.SystemClock.elapsedRealtime()
     val minSpacing = 800L
-    if (now - lastProcessed < minSpacing) {
+    if (!forced && now - lastProcessed < minSpacing) {
       busy.set(false)
       return
     }
@@ -129,19 +159,35 @@ internal object BackgroundTranslator {
     val epoch = systemEpoch.get()
     executor.execute {
       try {
-        if (useSmart) processSmart(context, frame, epoch)
-        else processClassic(context, frame, epoch)
+        if (!enabled || epoch != systemEpoch.get()) return@execute
+        if (lastFrame != frame || lastOcr.isEmpty() || now - lastOcrAt >= 5000L) {
+          lastOcr = ScreenTextRecognizer.recognize(frame)
+          lastFrame = frame
+          lastOcrAt = now
+        }
+        if (ScreenCaptureFrames.latest != frame || epoch != systemEpoch.get()) return@execute
+        if (lastOcr.isEmpty()) {
+          if (++emptyReads <= 3) main.postDelayed({
+            if (enabled && epoch == systemEpoch.get() && ScreenCaptureFrames.latest == frame) {
+              process(context, frame, forced = true)
+            }
+          }, 950L)
+        } else emptyReads = 0
+        if (useSmart) processSmart(context, lastOcr, epoch)
+        else processClassic(context, lastOcr, epoch)
       } catch (e: Exception) {
         status = "translation_error: ${e.message}"
         Log.e("BackgroundTranslator", "OCR/translation failed", e)
       } finally {
         busy.set(false)
+        if (enabled && epoch == systemEpoch.get()) {
+          ScreenCaptureFrames.latest?.takeIf { it != frame }?.let { process(context, it, forced = true) }
+        }
       }
     }
   }
 
-  private fun processClassic(context: Context, frame: String, epoch: Long) {
-    val blocks = ScreenTextRecognizer.recognize(frame)
+  private fun processClassic(context: Context, blocks: List<android.os.Bundle>, epoch: Long) {
     val detected = blocks.mapNotNull { block ->
       val source = block.getString("text")?.trim()?.replace("\n", " ") ?: ""
       if (source.length < 2 || !source.any(Char::isLetter)) null
@@ -165,7 +211,7 @@ internal object BackgroundTranslator {
       if (!enabled || epoch != systemEpoch.get()) return
       val translated = cache[source] ?: smartCache.lookup(smartContext, source)
       if (translated == null) {
-        request(source, epoch)
+        request(context, source, epoch)
         continue
       }
       positioned.add(TranslationOverlay.Block(
@@ -185,8 +231,7 @@ internal object BackgroundTranslator {
     }
   }
 
-  private fun processSmart(context: Context, frame: String, epoch: Long) {
-    val rawBlocks = ScreenTextRecognizer.recognize(frame)
+  private fun processSmart(context: Context, rawBlocks: List<android.os.Bundle>, epoch: Long) {
     val now = android.os.SystemClock.elapsedRealtime()
     var frameW = 0
     var frameH = 0
@@ -233,7 +278,7 @@ internal object BackgroundTranslator {
     for (block in visible) {
       if (!enabled || epoch != systemEpoch.get()) return
       if (block.translated != null) continue
-      request(block.source, epoch)
+      request(context, block.source, epoch)
     }
     if (!enabled || epoch != systemEpoch.get()) return
 

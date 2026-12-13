@@ -99,6 +99,7 @@ class ScreenCaptureService : Service() {
               cropped.compress(Bitmap.CompressFormat.JPEG, 65, stream)
               // Frame stays on-device; consumers can request the most recent frame.
               val frame = Base64.encodeToString(stream.toByteArray(), Base64.NO_WRAP)
+              ScreenCaptureFrames.lastError = null
               ScreenCaptureFrames.latest = frame
               BackgroundTranslator.process(applicationContext, frame)
             } finally { cropped.recycle() }

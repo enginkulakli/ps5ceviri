@@ -15,7 +15,8 @@ internal object TranslationQuality {
     val plain = glossary?.split(source)?.filterNot { it.protected }?.joinToString(" ") { it.text } ?: source
     val words = word.findAll(plain).map { it.value }.toList()
     if (words.isEmpty() || plain.contains("://") || plain.contains('@')) return true
-    if (words.size > 1 && words.all { it.first().isUpperCase() } && words.none { it.lowercase() == "i" }) return true
+    if (words.size > 1 && words.all { it.first().isUpperCase() } &&
+      words.none { it.lowercase() in signals }) return true
     return words.none { it.lowercase() in signals } && words.count { it.first().isLowerCase() } < 3
   }
 }

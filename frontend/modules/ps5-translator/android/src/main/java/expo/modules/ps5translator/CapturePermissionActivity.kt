@@ -27,6 +27,8 @@ class CapturePermissionActivity : Activity() {
         .putExtra(ScreenCaptureService.EXTRA_RESULT_CODE, resultCode)
         .putExtra(ScreenCaptureService.EXTRA_RESULT_DATA, data)
       ContextCompat.startForegroundService(this, service)
+    } else if (requestCode == 4411) {
+      BackgroundTranslator.stop(applicationContext)
     }
     finish()
   }

@@ -91,6 +91,7 @@ internal class RemoteSubtitlePipeline(
   private var videoWidth = 1280
   private var videoHeight = 720
   private var caption: SubtitleCaption? = null
+  private var publishedUntil = 0L
   private var previousOverlay = emptyList<OverlayBox>()
   private val tick = Runnable { reconcile() }
 
@@ -518,9 +519,9 @@ internal class RemoteSubtitlePipeline(
     caption = shown
     if (shown == null) {
       if (previous != null) ServerController.core.clearIfCurrent(previous.text)
-      if (source.isEmpty()) update { it.copy(turkish = "", english = "") }
+      if (previous != null || source.isEmpty()) update { it.copy(turkish = "", english = source) }
     } else if (shown !== previous || (shown.source == source &&
-        now - shown.sentAt >= minOf(850, options.ttlMs / 2))) {
+        shown.until > publishedUntil && now >= publishedUntil - minOf(options.ttlMs / 2, options.intervalMs + 200L))) {
       publishCaption(shown, now)
     }
     listOfNotNull(shown?.until, (tracker.seenAt + options.ttlMs).takeIf { source.isNotEmpty() })
@@ -633,9 +634,9 @@ internal class RemoteSubtitlePipeline(
     caption = shown
     if (shown == null) {
       if (previous != null) ServerController.core.clearIfCurrent(previous.text)
-      if (source.isEmpty()) update { it.copy(turkish = "", english = "") }
+      if (previous != null || source.isEmpty()) update { it.copy(turkish = "", english = source) }
     } else if (shown !== previous || (shown.source == source &&
-        now - shown.sentAt >= minOf(850, options.ttlMs / 2))) {
+        shown.until > publishedUntil && now >= publishedUntil - minOf(options.ttlMs / 2, options.intervalMs + 200L))) {
       publishCaption(shown, now)
     }
     listOfNotNull(shown?.until, (smartTracker.seenAt + options.ttlMs).takeIf { source.isNotEmpty() })
@@ -754,6 +755,7 @@ internal class RemoteSubtitlePipeline(
       }
     }
     TranslationMetrics.record("websocket", started)
+    publishedUntil = shown.until
     shown.sentAt = now
   }
 
@@ -864,6 +866,7 @@ internal class RemoteSubtitlePipeline(
     hud.clear()
     caption?.let { ServerController.core.clearIfCurrent(it.text) }
     caption = null
+    publishedUntil = 0L
     ServerController.core.sendOverlay(OverlayMessage(videoWidth, videoHeight, emptyList()))
     previousOverlay = emptyList()
     lastLayoutInputs = emptyList()
