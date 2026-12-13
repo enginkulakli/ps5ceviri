@@ -1,5 +1,7 @@
 package expo.modules.ps5translator
 
+import expo.modules.ps5translator.core.TranslationQuality
+import expo.modules.ps5translator.core.TranslationRetries
 import android.content.Context
 import android.media.Image
 import android.os.Handler
@@ -71,6 +73,7 @@ internal class RemoteSubtitlePipeline(
   private val inFlight = TranslationAttempts(
     if (options.system == TranslationSystem.SMART) (if (options.engine == EngineId.GOOGLE_CLOUD) 3 else 4) else 2,
   )
+  private val retries = TranslationRetries()
   private val failed = HashMap<String, Long>()
   private val detectedAt = HashMap<String, Long>()
   private var glossaryVersion = version()
@@ -150,6 +153,7 @@ internal class RemoteSubtitlePipeline(
       cache.clear()
       smartCache.clear()
       inFlight.clear()
+      retries.clear()
       failed.clear()
       glossary = GameGlossary(next.glossary)
     }
@@ -450,6 +454,7 @@ internal class RemoteSubtitlePipeline(
         phone.clearTranslations()
         smartPhone.clearTranslations()
       }
+      retries.clear()
       failed.clear()
       inFlight.clear()
     }
@@ -630,14 +635,17 @@ internal class RemoteSubtitlePipeline(
   }
 
   private fun requestTranslationsSmart(sources: List<Pair<String, String>>, now: Long) {
+    retries.retain(sources.mapTo(hashSetOf()) { it.second })
+    retries.next(now)?.let { scheduleAt(it, now) }
     failed.entries.removeAll { now >= it.value }
+    failed.values.minOrNull()?.let { scheduleAt(it, now) }
     if (sources.isEmpty()) return
     val ctx = smartCacheContext()
     val unique = sources.filter { it.second.isNotEmpty() }.distinctBy { it.second }
     val started = System.nanoTime()
     val misses = unique.filter { (source, _) -> smartCache.lookup(ctx, source) == null }
     TranslationMetrics.record("ram", started)
-    val pending = misses.filter { (_, dedupKey) -> dedupKey !in inFlight && dedupKey !in failed }
+    val pending = misses.filter { (_, dedupKey) -> dedupKey !in inFlight && dedupKey !in failed && !retries.blocked(dedupKey, now) }
     if (pending.size > inFlight.room) {
       inFlight.releaseObsolete(unique.mapTo(HashSet()) { it.second }, minOf(inFlight.limit, pending.size))
     }
@@ -710,8 +718,8 @@ internal class RemoteSubtitlePipeline(
       TranslationMetrics.record(if (isCloud) "googlePipeline" else "mlkit", started)
       if (closed || epoch != translationEpoch || !inFlight.current(dedupKey, attempt)) return@addOnCompleteListener
       inFlight.finish(dedupKey, attempt)
-      val text = if (task.isSuccessful) task.result.trim().take(1200) else ""
-      if (text.isBlank()) failed[dedupKey] = SystemClock.elapsedRealtime() + if (isCloud) 30000 else 3000
+      val text = if (task.isSuccessful) task.result.trim().take(1200).takeIf { TranslationQuality.usable(key.source, it, glossary) }.orEmpty() else ""
+      if (text.isBlank()) retries.fail(dedupKey, SystemClock.elapsedRealtime(), isCloud)
       else smartCache.put(ctx, key.source, text)
       update { it.copy(translation = if (inFlight.busy) "Çevriliyor" else if (text.isNotEmpty()) engineReady()
         else if (options.engine == EngineId.GOOGLE_CLOUD) task.exception?.message?.take(180) ?: "Google Cloud çevirisi tamamlanamadı."
@@ -742,13 +750,16 @@ internal class RemoteSubtitlePipeline(
   }
 
   private fun requestTranslations(sources: List<Pair<String, String>>, now: Long) {
+    retries.retain(sources.mapTo(hashSetOf()) { it.second })
+    retries.next(now)?.let { scheduleAt(it, now) }
     failed.entries.removeAll { now >= it.value }
+    failed.values.minOrNull()?.let { scheduleAt(it, now) }
     if (sources.isEmpty()) return
     val unique = sources.distinctBy { it.second }
     val started = System.nanoTime()
     val misses = unique.filter { (_, normalized) -> normalized !in cache }
     TranslationMetrics.record("ram", started)
-    val pending = misses.filter { (_, normalized) -> normalized !in inFlight && normalized !in failed }
+    val pending = misses.filter { (_, normalized) -> normalized !in inFlight && normalized !in failed && !retries.blocked(normalized, now) }
     if (pending.size > inFlight.room) {
       inFlight.releaseObsolete(sources.mapTo(HashSet()) { it.second }, minOf(2, pending.size))
     }
@@ -813,8 +824,8 @@ internal class RemoteSubtitlePipeline(
       TranslationMetrics.record(if (isCloud) "googlePipeline" else "mlkit", started)
       if (closed || epoch != translationEpoch || !inFlight.current(key.normalized, attempt)) return@addOnCompleteListener
       inFlight.finish(key.normalized, attempt)
-      val text = if (task.isSuccessful) task.result.trim().take(1200) else ""
-      if (text.isBlank()) failed[key.normalized] = SystemClock.elapsedRealtime() + if (isCloud) 30000 else 3000
+      val text = if (task.isSuccessful) task.result.trim().take(1200).takeIf { TranslationQuality.usable(key.source, it, glossary) }.orEmpty() else ""
+      if (text.isBlank()) retries.fail(key.normalized, SystemClock.elapsedRealtime(), isCloud)
       else cache[key.normalized] = text
       update { it.copy(translation = if (inFlight.busy) "Çevriliyor" else if (text.isNotEmpty()) engineReady()
         else if (options.engine == EngineId.GOOGLE_CLOUD) task.exception?.message?.take(180) ?: "Google Cloud çevirisi tamamlanamadı."
@@ -830,6 +841,7 @@ internal class RemoteSubtitlePipeline(
 
   fun resetStream() {
     scanEpoch++
+    retries.clear()
     lastScanAt = 0L
     handler.removeCallbacks(tick)
     inFlight.clear()

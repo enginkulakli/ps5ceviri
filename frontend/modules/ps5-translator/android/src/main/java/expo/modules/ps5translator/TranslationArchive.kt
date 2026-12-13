@@ -1,5 +1,6 @@
 package expo.modules.ps5translator
 
+import expo.modules.ps5translator.core.TranslationQuality
 import android.content.ContentValues
 import android.content.Context
 import android.database.Cursor
@@ -62,17 +63,33 @@ internal class TranslationArchive private constructor(context: Context) : SQLite
       val filters = if (policy.shareEngines) "" else " AND (engine=? OR engine='package')"
       val args = mutableListOf(game, key.normalized, key.version).apply { if (!policy.shareEngines) add(key.engine) }
       readableDatabase.rawQuery(
-        "SELECT translated FROM records WHERE game=? AND lang='en' AND normalized=? AND (curated=1 OR version=?)" +
-          filters + " ORDER BY curated DESC, engine=? DESC, id DESC LIMIT 1", (args + key.engine).toTypedArray(),
-      ).use { if (it.moveToFirst()) return it.getString(0) }
+        "SELECT translated,curated FROM records WHERE game=? AND lang='en' AND normalized=? AND (curated=1 OR version=?)" +
+          filters + " ORDER BY curated DESC, engine=? DESC, id DESC", (args + key.engine).toTypedArray(),
+       ).use { rows ->
+        while (rows.moveToNext()) {
+          val text = rows.getString(0)
+          if (rows.getInt(1) == 1 || TranslationQuality.usable(key.source, text)) return text
+        }
+      }
     }
     return null
   }
 
   fun store(key: ArchiveKey, translated: String, engine: String = key.engine) {
     val db = writableDatabase
-    db.insertWithOnConflict("records", null, recordValues(key.gameId, "en", key.source, translated,
-      engine, System.currentTimeMillis(), key.version, null, false), SQLiteDatabase.CONFLICT_IGNORE)
+    val values = recordValues(key.gameId, "en", key.source, translated,
+      engine, System.currentTimeMillis(), key.version, null, false)
+    db.transaction {
+      val args = arrayOf(key.gameId, key.normalized, engine, key.version)
+      val where = "game=? AND lang='en' AND normalized=? AND engine=? AND version=?"
+      val existing = rawQuery("SELECT translated,curated FROM records WHERE $where", args).use {
+        if (it.moveToFirst()) it.getString(0) to it.getInt(1) else null
+      }
+      if (existing == null) insertOrThrow("records", null, values)
+      else if (existing.second == 0 && !TranslationQuality.usable(key.source, existing.first)) {
+        update("records", values, "$where AND curated=0", args)
+      }
+    }
   }
 
   fun games(): JSONArray {
