@@ -1,6 +1,7 @@
 import expo.modules.ps5translator.core.*
 
 fun main() {
+  checkStationaryConversation()
   val glossary = GameGlossary(listOf(GlossaryEntry("River","River")))
   check(GameDialogue.parts("River: Wait!",glossary).first().protected)
   check(GameDialogue.parts("Rose: l'm on it!",GameGlossary(emptyList())).last().text == "I'm on it!")
@@ -77,4 +78,61 @@ fun main() {
   check(tracker.visible().filter { it.translated == null }.single().source == "New arrival")
   check(tracker.visible().first().rect == moved.first().rect)
   println("4.2.0: synthetic RGB bubbles, lane, grouping, 60s/3 requests/1 layout, scroll, new arrival, fallback, context passed")
+}
+
+
+private fun checkStationaryConversation() {
+  val phone = SmartPhoneTracker(stableChat = true)
+  val cache = SmartTranslationCache()
+  val ctx = TranslationCacheContext()
+  val initial = listOf("Are we meeting at the station?", "Take the bridge tonight.",
+    "Bring the spare key.", "The train leaves in 5 minutes.", "Wait for me by the river.").mapIndexed { i, text ->
+    DetectedText(text, FrameRect(.41, .16 + i*.12, .17, .085),
+      Bubble(0x116633, if (i % 2 == 0) Lane.LEFT else Lane.RIGHT, 2))
+  }
+  var calls = 0
+  var updates = 0
+  var previous = emptyList<OverlayBox>()
+  val layout = TvOverlayLayout.PhoneLayout()
+  fun feed(rows: List<DetectedText>, now: Long) {
+    phone.observe(null, rows, now, { cache.lookup(ctx, it) })
+    phone.translationRequests().forEach { (source, _) ->
+      check(cache.lookup(ctx,source) == null)
+      calls++
+      cache.put(ctx, source, "Yanıt $calls")
+    }
+    phone.applyCachedTranslations { cache.lookup(ctx,it) }
+    val boxes = phone.visible().map { OverlayBox(it.id, checkNotNull(it.translated), it.rect, PhoneScreen.LEASE_MS, it.bubble) }
+    val placed = layout.arrangeAnchored(boxes,boxes.map { it.id }.toSet())
+    if (placed != previous) updates++
+    previous = placed
+  }
+  feed(initial,0)
+  val first = previous
+  for (tick in 1..120) {
+    val jitter = if (tick%2==0) .009 else -.007
+    val rows = initial.mapIndexed { i,b ->
+      b.copy(text = if (i==0) "Are we meeting\nat the station!" else b.text,
+        rect=b.rect.copy(y=b.rect.y+jitter, x=b.rect.x-jitter, h=b.rect.h-jitter),
+        bubble=if(tick%3==0) null else Bubble(0x225544,Lane.RIGHT,1))
+    }.toMutableList()
+    if (tick%7==0) {
+      val b = rows.removeAt(1)
+      rows.add(DetectedText("Take the",b.rect.copy(h=.025)))
+      rows.add(DetectedText("bridge tonight.",b.rect.copy(y=b.rect.y+.036,h=.025)))
+    }
+    if (tick%11==0) rows.removeAt(0)
+    feed(rows.reversed(),tick*500L)
+    check(previous == first && calls == 5 && updates == 1) { "stationary tick $tick: $calls/$updates" }
+  }
+  val changed = initial.toMutableList()
+  changed[3] = changed[3].copy(text="The train leaves in 8 minutes.")
+  feed(changed,60500)
+  check(calls == 6 && previous.zip(first).count { it.first != it.second } == 1)
+  val scroll = changed.drop(1).map { it.copy(rect=it.rect.copy(y=it.rect.y-.12)) }
+  feed(scroll + changed.last().copy(text="A new message arrived."),61000)
+  check(calls == 7 && previous.size == 5 && previous.first().rect.y == scroll.first().rect.y)
+  feed(changed,61500)
+  check(calls == 7 && previous.size == 5)
+  println("4.2.3 phone: 60 simulated seconds, five initial requests, zero extra, one layout; replacement +1, scroll +1, return +0")
 }

@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
-import { Linking, Text, View } from "react-native";
+import { useEffect, useRef, useState } from "react";
+import { Alert, Linking, Text, View } from "react-native";
 
 import { Button, Card, Field, Notice, StatusBadge } from "@/src/components/ui";
 import { fonts, radius, space } from "@/src/fonts";
 import { hasNative, nativeModule, NATIVE_REQUIRED_MESSAGE, type TvDiscoveryState } from "@/src/native/bridge";
+import { useSettings } from "@/src/settings";
 import { makeStyles } from "@/src/theme";
 import { useTvServer } from "@/src/tv/TvServerProvider";
 
@@ -12,6 +13,9 @@ const fmtTime = (ms: number) => (ms > 0 ? new Date(ms).toLocaleTimeString("tr-TR
 export function TvServerPanel({ idPrefix, showManual = true }: { idPrefix: string; showManual?: boolean }) {
   const styles = useStyles();
   const tv = useTvServer();
+  const { settings, update } = useSettings();
+  const revision = useRef(0);
+  const [deleting, setDeleting] = useState<string | null>(null);
   const s = tv.state;
   const [manual, setManual] = useState("");
   const [explain, setExplain] = useState(false);
@@ -28,8 +32,9 @@ export function TvServerPanel({ idPrefix, showManual = true }: { idPrefix: strin
       if (!active || pending) return;
       pending = true;
       try {
+        const version = revision.current;
         const found = await nativeModule!.getTvDiscovery();
-        if (active) setDiscovery(found);
+        if (active && version === revision.current) setDiscovery(found);
       } catch {
         // A foreground-service restart can interrupt a poll.
       } finally { pending = false; }
@@ -50,6 +55,31 @@ export function TvServerPanel({ idPrefix, showManual = true }: { idPrefix: strin
     } finally { setPairingBusy(false); }
   };
   const id = (x: string) => `${idPrefix}-${x}`;
+
+  const confirmForget = (peer: TvDiscoveryState["paired"][number]) => {
+    Alert.alert("Kayıtlı TV silinsin mi?",
+      `TV ${peer.id.slice(0, 6).toUpperCase()} · ${peer.ip ?? "IP bilinmiyor"}\nBağlantısı kesilecek. Tekrar kullanmak için TV’yi yeniden eşleştirmeniz gerekecek.`,
+      [
+        { text: "Vazgeç", style: "cancel" },
+        { text: "Sil", style: "destructive", onPress: async () => {
+          setDeleting(peer.id);
+          try {
+            const removed = await nativeModule!.forgetPairedTv(peer.id);
+            revision.current++;
+            if (removed && removed === settings.tvIp) update({ manualTv: false, tvIp: "" });
+            setDiscovery(prev => prev && ({ ...prev,
+              paired: prev.paired.filter(p => p.id !== peer.id),
+              waiting: prev.waiting.filter(p => p.id !== peer.id),
+            }));
+            if (pairingId === peer.id) { setPairingId(null); setPairingCode(""); }
+            setPairingStatus(null);
+            await tv.refresh();
+          } catch {
+            setPairingStatus({ id: peer.id, error: "TV silinemedi. Sunucu bağlantısını kontrol edin." });
+          } finally { setDeleting(null); }
+        } },
+      ]);
+  };
 
   const onStart = () => {
     if (tv.notifPermission === "unknown") {
@@ -142,8 +172,12 @@ export function TvServerPanel({ idPrefix, showManual = true }: { idPrefix: strin
           <Text style={styles.label}>Otomatik TV bağlantısı</Text>
           <Text style={styles.meta}>İlk bağlantıda TV’de “Ağda Cihaz Bul” seçeneğini açın.</Text>
           {discovery.paired.map(tv => (
-            <Button key={tv.id} variant="secondary" label={`TV ${tv.id.slice(0, 6).toUpperCase()} · ${tv.ip ?? "Eşleştirildi"} · Seç`}
-              onPress={() => void nativeModule!.selectPairedTv(tv.id).catch(() => setPairingStatus({ id: tv.id, error: "TV seçilemedi." }))} />
+            <View key={tv.id} style={styles.btnRow}>
+              <Button style={{ flex: 1 }} variant="secondary" disabled={!!deleting} label={`TV ${tv.id.slice(0, 6).toUpperCase()} · ${tv.ip ?? "Eşleştirildi"} · Seç`}
+                onPress={() => void nativeModule!.selectPairedTv(tv.id).catch(() => setPairingStatus({ id: tv.id, error: "TV seçilemedi." }))} />
+              <Button testID={id("forget-" + tv.id)} label="Sil" variant="danger" loading={deleting === tv.id}
+                disabled={!!deleting || pairingBusy} onPress={() => confirmForget(tv)} />
+            </View>
           ))}
           {discovery.waiting.map(tv => (
             <View key={tv.id} style={styles.block}>

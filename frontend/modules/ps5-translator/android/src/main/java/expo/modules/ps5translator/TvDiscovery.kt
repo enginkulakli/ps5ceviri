@@ -27,6 +27,7 @@ internal class TvDiscovery(
   onPeerVerified: (id: String, address: String) -> Unit = { _, _ -> },
 ) {
   private val store = AndroidTvDiscoveryStore(context.applicationContext)
+  fun forget(id: String, onRemoved: (String?) -> Unit) = core.forget(id, onRemoved)
   fun pairedIds() = store.pairedIds()
   fun lastKnownAddress(selected: String?): String? =
     (selected ?: pairedIds().singleOrNull())?.let(store::readVerifiedAddress)
@@ -94,6 +95,12 @@ private class AndroidTvDiscoveryStore(context: Context) : TvPairingStore {
     cipher.updateAAD(id.toByteArray(Charsets.UTF_8))
     val encrypted = Base64.encodeToString(cipher.iv + cipher.doFinal(key), Base64.NO_WRAP)
     check(prefs.edit().putString(id, encrypted).commit())
+  }
+
+  @Synchronized
+  override fun removePeer(id: String) {
+    require(DeviceDiscoveryProof.validId(id))
+    check(prefs.edit().remove(id).remove("ip_$id").commit())
   }
 
   override fun readVerifiedAddress(id: String): String? =

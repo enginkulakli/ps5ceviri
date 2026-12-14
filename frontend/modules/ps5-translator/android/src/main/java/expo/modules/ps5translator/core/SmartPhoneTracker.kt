@@ -14,6 +14,7 @@ import kotlin.math.abs
  *  - Generation-tagged delayed translation responses so late replies never corrupt updated/scrolled blocks.
  */
 internal class SmartPhoneTracker(
+  private val stableChat: Boolean = false,
   private val maxMessages: Int = 24,
   private val maxMissedScans: Int = 2,
   private val missGraceMs: Long = 1600L,
@@ -42,6 +43,33 @@ internal class SmartPhoneTracker(
   private var blocks = emptyList<Block>()
 
   fun visible(): List<Block> = blocks
+
+  fun translationRequests(): List<Pair<String, String>> = blocks.asSequence()
+    .filter { it.translated == null && it.missed == 0 }
+    .map { it.source to it.canonicalKey }.distinctBy { it.second }.toList()
+
+  private fun sameMessage(a: String, b: String): Boolean =
+    if (stableChat) SmartTextMatcher.areEquivalent(a.replace('\n', ' '), b.replace('\n', ' '))
+    else SmartTextMatcher.areEquivalent(a, b)
+
+  // Regional OCR may return individual lines from a formerly solid bubble.
+  // Restore a whole row only when its actual words still match.
+  private fun restoreRows(input: MutableList<DetectedText>, scan: PhoneScreen.Scan?) {
+    for (old in blocks) {
+      val parts = input.filter { part ->
+        part.rect.cx in old.rect.x..old.rect.right && part.rect.cy in old.rect.y..old.rect.bottom
+      }.sortedWith(compareBy({ it.rect.y }, { it.rect.x }))
+      if (parts.isEmpty()) continue
+      val words = parts.joinToString(" ") { it.text }
+      if (parts.size > 1 && sameMessage(old.source, words)) {
+        input.removeAll(parts.toSet())
+        input.add(DetectedText(old.source, old.rect, old.bubble))
+      } else if (scan != null && !scan.full && !scan.covers(old.rect) &&
+        old.canonicalKey.contains(SmartTextMatcher.canonicalKey(words))) {
+        input.removeAll(parts.toSet())
+      }
+    }
+  }
 
   /**
    * Smart frame probe for Remote Play Phone mode. Uses soft pixel similarity (`regionSimilar`)
@@ -155,6 +183,7 @@ internal class SmartPhoneTracker(
       if (dupIdx < 0) deduped.add(det)
       else if (det.text.length > deduped[dupIdx].text.length) deduped[dupIdx] = det
     }
+    if (stableChat) restoreRows(deduped, scan)
     val incoming = deduped.take(maxMessages)
 
     val (unaffected, reconsider) = if (scan == null || scan.full) {
@@ -169,10 +198,10 @@ internal class SmartPhoneTracker(
     // Pass 1: Match by semantic equivalence (tolerates OCR jitter, small drift, AND vertical scroll).
     incoming.flatMapIndexed { index, det ->
       reconsider.mapNotNull { old ->
-        if (!SmartTextMatcher.areEquivalent(old.source, det.text)) return@mapNotNull null
+        if (!sameMessage(old.source, det.text)) return@mapNotNull null
         val oldSide = old.bubble?.lane ?: Lane.UNKNOWN
         val side = det.bubble?.lane ?: Lane.UNKNOWN
-        if (oldSide != Lane.UNKNOWN && side != Lane.UNKNOWN && side != oldSide) return@mapNotNull null
+        if (!stableChat && oldSide != Lane.UNKNOWN && side != Lane.UNKNOWN && side != oldSide) return@mapNotNull null
         val distance = old.rect.distance(det.rect)
         val sameLane = abs(old.rect.cx - det.rect.cx) <= maxOf(.065, minOf(old.rect.w, det.rect.w) * .40)
         val verticalScroll = sameLane && abs(old.rect.cy - det.rect.cy) <= 0.42
@@ -206,13 +235,18 @@ internal class SmartPhoneTracker(
       val canon = SmartTextMatcher.canonicalKey(det.text)
       val contentMatch = matchedByContent[index]
       if (contentMatch != null) {
-        val smoothedRect = if (det.bubble != null && abs(contentMatch.rect.cy - det.rect.cy) > .004)
-          det.rect else smoothRect(contentMatch.rect, det.rect)
+        val smoothedRect = when {
+          stableChat && abs(contentMatch.rect.y - det.rect.y) < .012 &&
+            abs(contentMatch.rect.cx - det.rect.cx) < .025 -> contentMatch.rect
+          stableChat -> det.rect
+          det.bubble != null && abs(contentMatch.rect.cy - det.rect.cy) > .004 -> det.rect
+          else -> smoothRect(contentMatch.rect, det.rect)
+        }
         val cachedOrExisting = contentMatch.translated ?: cacheLookup(det.text)
         next.add(
           contentMatch.copy(
             rect = smoothedRect,
-            bubble = det.bubble?.let { b ->
+            bubble = if (stableChat) contentMatch.bubble ?: det.bubble else det.bubble?.let { b ->
               val previous = contentMatch.bubble
               val side = if (b.lane == Lane.UNKNOWN) previous?.lane ?: Lane.UNKNOWN else b.lane
               // Freeze small decoder colour fluctuations against the last published swatch.
@@ -269,11 +303,13 @@ internal class SmartPhoneTracker(
       if (next.size >= maxMessages) break
       val overwritten = incoming.any { it.rect.overlap(old.rect) > 0.45 }
       if (overwritten) continue
-      if (old.bubble != null && matchedByContent.any { (index, before) ->
-          before.bubble != null && abs(before.rect.cy - incoming[index].rect.cy) > .02
+      if ((stableChat || old.bubble != null) && matchedByContent.any { (index, before) ->
+          (stableChat || before.bubble != null) && abs(before.rect.cy - incoming[index].rect.cy) > .02
         }) continue
       val samePixels = scan != null && old.snapshot != null && scan.image.regionSimilar(old.snapshot, old.rect)
-      if (samePixels && old.missed == 0 && scan?.full == false) {
+      if (stableChat && samePixels && old.missed == 0) {
+        next.add(old.copy(verifiedAt = now, missed = 1))
+      } else if (samePixels && old.missed == 0 && scan?.full == false) {
         next.add(old.copy(verifiedAt = now, missed = 0))
       } else if (old.missed + 1 < maxMissedScans && now - old.verifiedAt < missGraceMs) {
         next.add(old.copy(missed = old.missed + 1))

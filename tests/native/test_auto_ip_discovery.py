@@ -244,7 +244,7 @@ class AutoIpDiscoveryVerification(unittest.TestCase):
 
     def test_v420_preserves_discovery_pairing_and_billing(self) -> None:
         paths = subprocess.check_output(
-            ["git", "diff", "--name-only", "06570421"], cwd=ROOT, text=True
+            ["git", "diff", "--name-only", "06570421", "14ab5b0"], cwd=ROOT, text=True
         ).splitlines()
         for path in paths:
             self.assertNotIn(Path(path).name, {
@@ -266,6 +266,45 @@ class AutoIpDiscoveryVerification(unittest.TestCase):
                 part = text[text.index(marker):]
                 return part[:part.index(tail)] if tail else part
             self.assertEqual(section(baseline), section(path.read_text()))
+
+
+    def test_v423_only_extends_tv_management_and_phone_overlays(self) -> None:
+        # Keep the complete pre-management freeze above. From 4.2.2 onward
+        # verify the newly authorised TV edits separately from PS5/engine code.
+        paths = subprocess.check_output(
+            ["git", "diff", "--name-only", "14ab5b0"], cwd=ROOT, text=True
+        ).splitlines()
+        for path in paths:
+            self.assertNotIn(Path(path).name, {
+                "ConsoleDdp.java", "ConsoleDiscovery.kt", "NetworkUtils.kt", "RemotePlayNative.kt",
+                "consoleRecords.ts", "TvPairingSession.kt", "TvServerProvider.tsx", "SubtitleServerService.kt",
+                "ScreenOnPolicy.kt", "TranslationArchive.kt", "SubtitleTracker.kt",
+                "TranslationProvider.kt", "GoogleCloudTranslation.kt",
+            })
+            self.assertNotIn("billing", path.lower())
+        def before(path):
+            return subprocess.check_output(["git", "show", "14ab5b0:" + str(path.relative_to(ROOT))], cwd=ROOT, text=True).rstrip()
+        connect = ROOT / "frontend/app/(tabs)/connect.tsx"
+        # PS5 UI and registration stop before the TV address section.
+        self.assertEqual(before(connect).split("  const tvAddress =")[0],
+                         connect.read_text().split("  useEffect(() => {\n    if (!settings.manualTv)")[0])
+        native = ROOT / "frontend/modules/ps5-translator/android/src"
+        discovery = next(native.rglob("TvDiscoveryCore.kt"))
+        self.assertEqual(before(discovery).split('            "discover" -> {')[1],
+                         discovery.read_text().rstrip().split('            "discover" -> {')[1])
+        server = next(native.rglob("SubtitleServerCore.kt"))
+        def admission(body):
+            return body.split("    override fun onOpen(")[1].split("    override fun onClose(")[0].replace("; phoneLeaseClients.remove(it)", "")
+        self.assertEqual(admission(before(server)), admission(server.read_text()))
+        controller = next(native.rglob("ServerController.kt"))
+        self.assertEqual(before(controller).split("  internal fun startDiscovery")[1],
+                         controller.read_text().rstrip().split("  internal fun startDiscovery")[1])
+        tv = next(native.rglob("TvDiscovery.kt"))
+        self.assertEqual(before(tv).split("  private fun encryptionKey")[1],
+                         tv.read_text().rstrip().split("  private fun encryptionKey")[1])
+        panel = ROOT / "frontend/src/components/TvServerPanel.tsx"
+        self.assertEqual(before(panel).split("          {discovery.waiting.map")[1],
+                         panel.read_text().rstrip().split("          {discovery.waiting.map")[1])
 
 
 if __name__ == "__main__":

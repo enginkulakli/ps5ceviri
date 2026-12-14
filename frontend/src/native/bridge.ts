@@ -61,6 +61,7 @@ export interface Ps5TranslatorNativeModule {
   getLocalIpAddress(): Promise<string | null>;
   startTvServer(port: number): Promise<TvServerState>;
   stopTvServer(): Promise<TvServerState>;
+  forgetPairedTv(id: string): Promise<string | null>;
   selectPairedTv(id: string): Promise<void>;
   setAllowedTvIp(manual: boolean, ip: string | null): Promise<void>;
   getTvClientCount(): Promise<number>;

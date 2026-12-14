@@ -1,4 +1,7 @@
 import expo.modules.ps5translator.core.DeviceDiscoveryProof
+import expo.modules.ps5translator.core.OverlayMessage
+import expo.modules.ps5translator.core.OverlayBox
+import expo.modules.ps5translator.core.FrameRect
 import expo.modules.ps5translator.core.FlatJson
 import expo.modules.ps5translator.core.LanAddress
 import expo.modules.ps5translator.core.SubtitleServerCore
@@ -21,6 +24,7 @@ private class MemoryPairingStore(override val identity: String = DeviceDiscovery
   override fun pairedIds(): List<String> = keys.keys().toList().sorted()
   override fun readKey(id: String): ByteArray? = keys[id]?.copyOf()
   override fun saveKey(id: String, key: ByteArray) { keys[id] = key.copyOf() }
+  override fun removePeer(id: String) { keys.remove(id)?.fill(0); addresses.remove(id) }
   override fun readVerifiedAddress(id: String): String? = addresses[id]
   override fun saveVerifiedAddress(id: String, address: String) { addresses[id] = address }
 }
@@ -53,6 +57,7 @@ private fun waitUntil(timeoutMs: Long = 3000, predicate: () -> Boolean) {
 fun checksV32Discovery() {
   checkShortPairing()
   checkTvModeHandoff()
+  checkPhoneLease()
   // 1. Existing HMAC-SHA256 vector & tamper resistance
   val key = checkNotNull(DeviceDiscoveryProof.keyFromCode("0011-2233-4455-6677-8899-AABB-CCDD-EEFF"))
   val other = checkNotNull(DeviceDiscoveryProof.keyFromCode("11112233445566778899aabbccddeeff"))
@@ -263,6 +268,37 @@ fun checksV32Discovery() {
       } finally {
         subtitleServer.stop()
       }
+
+      val other = DeviceDiscoveryProof.randomId()
+      store.saveKey(other, pairingKey)
+      store.saveVerifiedAddress(other, "192.168.1.16")
+      val endpoint = "ws://127.0.0.1:$discoveryPort/ps5-discovery"
+      fun begin(pair: Boolean, nonce: String) = TestWsClient(endpoint).also {
+        check(it.connectBlocking(3, TimeUnit.SECONDS))
+        it.send("""{"type":"discover","version":1,"tvId":"$tvId","nonce":"$nonce","pair":$pair}""")
+      }
+      val outstanding = begin(false, DeviceDiscoveryProof.randomId())
+      check(outstanding.awaitMessage().contains("challenge"))
+      restartedDiscovery.forget(tvId)
+      waitUntil { outstanding.closedCode != null }
+      check(!restartedDiscovery.permits("127.0.0.1"))
+      check(store.readKey(tvId)==null && store.readVerifiedAddress(tvId)==null)
+      check(store.readKey(other)!!.contentEquals(pairingKey) && store.readVerifiedAddress(other)=="192.168.1.16")
+      check(restartedDiscovery.snapshot().paired.single().id == other)
+      val denied = begin(false,DeviceDiscoveryProof.randomId())
+      waitUntil { denied.closedCode != null }
+      check(denied.messages.isEmpty())
+      val freshNonce = DeviceDiscoveryProof.randomId()
+      val fresh = begin(true, freshNonce)
+      check(fresh.awaitMessage().contains("pending"))
+      restartedDiscovery.approve(tvId,pairingCode)
+      val offer = checkNotNull(FlatJson.parseObject(fresh.awaitMessage()))
+      val sequence = listOf(serverId,tvId,freshNonce,offer["nonce"],"127.0.0.1",subtitlePort).joinToString("|")
+      fresh.send("""{"type":"authenticate","proof":"${DeviceDiscoveryProof.sign(pairingKey,"tv",sequence)}"}""")
+      check(fresh.awaitMessage().contains("accepted"))
+      check(restartedDiscovery.snapshot().paired.count { it.id == tvId } == 1)
+      fresh.closeBlocking()
+      println("TV removal: outstanding proof closed, old reconnect denied, other preserved, pair again passed")
     } finally {
       restartedDiscovery.shutdown()
     }
@@ -340,4 +376,36 @@ fun runPairingInteropServer() {
       try { core.approve(tv.id, code) } catch (_: IllegalArgumentException) { /* The wrong-code test. */ }
     }
   } finally { core.shutdown() }
+}
+
+
+private fun checkPhoneLease() {
+  val server = SubtitleServerCore(onChange = {}, strictFilter = true, authenticatedPeer = { true })
+  val port = freePort()
+  val ip = "127.0.0.1"
+  check(server.start(port, ip) == null)
+  try {
+    val socket = TestWsClient("ws://$ip:$port")
+    check(socket.connectBlocking(3,TimeUnit.SECONDS))
+    socket.send("""{"type":"hello","subtitleVersion":3}""")
+    waitUntil { server.overlayClientCount() == 1 }
+    val snap = OverlayMessage(1280,720,(1..5).map { i ->
+      OverlayBox(i.toLong(),"Mesaj $i",FrameRect(.4,.1*i,.15,.07),14000)
+    },phone=true)
+    check(server.sendOverlay(snap)==1 && socket.awaitMessage()==snap.encode())
+    check(server.sendOverlay(snap)==1 && socket.awaitMessage()==snap.encode()) // legacy
+    socket.send("""{"type":"phoneLease"}""")
+    repeat(12) {
+      socket.send("""{"type":"ping"}""")
+      val pong = socket.awaitMessage()
+      check(pong.contains("\"phoneCount\":5") && !pong.contains("blocks"))
+      check(server.sendOverlay(snap)==0)
+    }
+    socket.send("""{"type":"phoneSync"}""")
+    check(socket.awaitMessage()==snap.encode())
+    server.setAllowedIp(null, invalidateClients=true)
+    waitUntil { socket.closedCode != null }
+    check(server.clientCount()==0 && server.overlayClientCount()==0)
+    println("Phone lease: legacy, 12 pongs, no duplicate payload, resync, active disconnect passed")
+  } finally { server.stop() }
 }

@@ -59,6 +59,7 @@ class SubtitleServerCore(
   private val clients = LinkedHashMap<WebSocket, ClientInfo>()
   private val version2Clients = HashSet<WebSocket>()
   private val overlayClients = HashSet<WebSocket>()
+  private val phoneLeaseClients = HashSet<WebSocket>()
   private var overlay: OverlayMessage? = null
   private var overlaySentAt = 0L
   private val timer = ScheduledThreadPoolExecutor(1) { runnable ->
@@ -124,7 +125,7 @@ class SubtitleServerCore(
     val removed = synchronized(lock) {
       allowedIp = next
       clients.keys.filter { strictFilter && (invalidateClients || addr(it) != (next ?: keepConnectedIp)) }.also { stale ->
-        stale.forEach { clients.remove(it); overlayClients.remove(it); version2Clients.remove(it) }
+        stale.forEach { clients.remove(it); overlayClients.remove(it); phoneLeaseClients.remove(it); version2Clients.remove(it) }
       }
     }
     removed.forEach { runCatching { it.close(1008, "TV selection changed") } }
@@ -149,7 +150,7 @@ class SubtitleServerCore(
         dropped.forEach {
           clients.remove(it)
           version2Clients.remove(it)
-          overlayClients.remove(it)
+          overlayClients.remove(it); phoneLeaseClients.remove(it)
         }
       }
     }
@@ -214,6 +215,7 @@ class SubtitleServerCore(
       clients.clear()
       version2Clients.clear()
       overlayClients.clear()
+      phoneLeaseClients.clear()
     }
     emit()
   }
@@ -256,11 +258,16 @@ class SubtitleServerCore(
   internal fun sendOverlay(message: OverlayMessage): Int = synchronized(lock) {
     if (!running) return 0
     val previous = overlay
+    val renewal = message.phone && previous == message &&
+      monotonicMs() - overlaySentAt < (message.blocks.minOfOrNull { it.ttlMs } ?: 0L)
     overlay = message.takeIf { it.blocks.isNotEmpty() }
     overlaySentAt = monotonicMs()
     if (previous == null && overlay == null) return 0
+    // Legacy V3 clients still need the snapshot. New clients renew on their existing ping.
+    val recipients = overlayClients.filter { it.isOpen && (!renewal || it !in phoneLeaseClients) }
+    if (recipients.isEmpty()) return 0
     val payload = message.encode()
-    overlayClients.count { it.isOpen && runCatching { it.send(payload) }.isSuccess }
+    recipients.count { runCatching { it.send(payload) }.isSuccess }
   }
 
   private fun monotonicMs() = TimeUnit.NANOSECONDS.toMillis(System.nanoTime())
@@ -345,7 +352,7 @@ class SubtitleServerCore(
         duplicates.forEach {
           clients.remove(it)
           version2Clients.remove(it)
-          overlayClients.remove(it)
+          overlayClients.remove(it); phoneLeaseClients.remove(it)
         }
         clients[conn] = ClientInfo(ip, clock())
         lastError = null
@@ -371,14 +378,30 @@ class SubtitleServerCore(
       val removed = synchronized(lock) {
         version2Clients.remove(conn)
         overlayClients.remove(conn)
+        phoneLeaseClients.remove(conn)
         clients.remove(conn) != null
       }
       if (removed) emit()
     }
 
     override fun onMessage(conn: WebSocket, message: String) {
-      if (message == "{\"type\":\"ping\"}") {
-        if (synchronized(lock) { conn in clients }) runCatching { conn.send("{\"type\":\"pong\"}") }
+      if (message == """{"type":"phoneLease"}""") {
+        synchronized(lock) { if (conn in overlayClients) phoneLeaseClients.add(conn) }
+        return
+      }
+      if (message == """{"type":"ping"}""" || message == """{"type":"phoneSync"}""") {
+        synchronized(lock) {
+          if (conn !in clients) return
+          val current = overlay?.takeIf { it.phone && conn in phoneLeaseClients }
+          val ttl = current?.blocks?.minOfOrNull { it.ttlMs } ?: 0L
+          val active = current != null && monotonicMs() - overlaySentAt < ttl
+          val reply = when {
+            message == """{"type":"phoneSync"}""" -> if (active) current!!.encode() else return
+            active -> """{"type":"pong","phoneTtl":$ttl,"phoneCount":${current!!.blocks.size}}"""
+            else -> """{"type":"pong"}"""
+          }
+          runCatching { conn.send(reply) }
+        }
         return
       }
       if (message != "{\"type\":\"hello\",\"subtitleVersion\":2}" &&

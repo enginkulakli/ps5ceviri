@@ -241,6 +241,10 @@ export default function ConnectScreen() {
     </View>
   );
 
+  useEffect(() => {
+    if (!settings.manualTv) { setTvIpDraft(null); setTvIpErr(null); }
+  }, [settings.manualTv]);
+
   const tvAddress = displayedTvAddress(settings.manualTv, tvIpDraft, settings.tvIp, tvServer.state);
   const tv = (
     <View style={wide ? { flex: 1 } : undefined}>

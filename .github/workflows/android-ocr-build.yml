@@ -113,7 +113,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: enginkulakli/-eviri
-          ref: 1c9468a40e1bd26be580d0cc903d519bc12cbf66
+          ref: ff1d297c15422d09211ee9bcdaf8654e07eac180
           fetch-depth: 0
           path: companion-tv
           persist-credentials: false
@@ -131,7 +131,7 @@ jobs:
           git -C companion-tv show 0f5902ffe1b15ec6f58e9d2a8ba8a978df524d6f:Ps5AltyaziTV/js/text-overlay.js > "$RUNNER_TEMP/legacy.js"
           python3 -c 'import json, os; assert json.load(open(os.environ["CHAT_FIXTURE"]))["phone"] is True'
           node companion-tv/tests/check-wire.cjs "$CHAT_FIXTURE" "$RUNNER_TEMP/legacy.js"
-      - name: Verify ARM64 APK and upgrade signature against build 21
+      - name: Verify ARM64 APK and upgrade signature against build 22
         if: github.ref == 'refs/heads/feature/v4.2.1-smart-bubbles'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -139,8 +139,8 @@ jobs:
           set -euo pipefail
           baseline="$RUNNER_TEMP/baseline"
           mkdir -p "$baseline"
-          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16706052487/zip" > "$baseline.zip"
-          echo "3dfbacf42f5d57efca07a1db3999ea5dae6d24a296d3cc80bb287cfad548c713  $baseline.zip" | sha256sum -c -
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16745520121/zip" > "$baseline.zip"
+          echo "080958ec214dc0d6129d2636aa960363c310f7e2e2303c7e3f193841135410ac  $baseline.zip" | sha256sum -c -
           unzip -q "$baseline.zip" -d "$baseline"
           old=$(find "$baseline" -type f -name '*.apk' -print -quit)
           apk=frontend/android/app/build/outputs/apk/release/app-release.apk
@@ -158,8 +158,8 @@ jobs:
               return dict(re.findall(r"(\w+)='([^']*)'", line))
           old, new = sys.argv[1:]
           a, b = metadata(old), metadata(new)
-          assert (a["versionName"], a["versionCode"]) == ("4.2.1", "21"), a
-          assert (b["versionName"], b["versionCode"]) == ("4.2.2", "22"), b
+          assert (a["versionName"], a["versionCode"]) == ("4.2.2", "22"), a
+          assert (b["versionName"], b["versionCode"]) == ("4.2.3", "23"), b
           assert a["name"] == b["name"], "Package changed"
           with zipfile.ZipFile(new) as apk:
               assert {p.split("/")[1] for p in apk.namelist() if p.startswith("lib/") and p.endswith(".so")} == {"arm64-v8a"}

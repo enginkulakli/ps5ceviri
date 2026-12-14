@@ -444,6 +444,10 @@ class Ps5TranslatorModule : Module() {
       ServerController.configure(context, manual, ip)
     }
 
+    AsyncFunction("forgetPairedTv") { id: String ->
+      ServerController.forgetTv(context, id)
+    }
+
     AsyncFunction("selectPairedTv") { id: String ->
       ServerController.selectTv(context, id)
     }

@@ -17,6 +17,7 @@ object ServerController {
   @Volatile private var appContext: Context? = null
   private val peerLock = Any()
   private val access = TvPeerAccess()
+  private var displayGeneration = 0L
   private var keepConnectedIp: String? = null
   private val scanner = java.util.concurrent.Executors.newSingleThreadExecutor()
   @Volatile internal var lastKnownTvIp: String? = null
@@ -46,6 +47,7 @@ object ServerController {
 
   private fun scanForDisplay(context: Context, epoch: Long) {
     val prefs = ServerPrefs(context)
+    val generation = synchronized(peerLock) { displayGeneration }
     val known = prefs.knownTvIdentity
     val previous = prefs.allowedIp
     scanner.execute {
@@ -53,7 +55,7 @@ object ServerController {
       val address = expo.modules.ps5translator.core.TvLanDiscovery.resolveMovedTvIp(found, known, previous)
         ?: found.singleOrNull()?.ip ?: return@execute
       synchronized(peerLock) {
-        if (epoch == access.epoch() && core.snapshot().candidateIp == null) core.showCandidate(address)
+        if (generation == displayGeneration && epoch == access.epoch() && core.snapshot().candidateIp == null) core.showCandidate(address)
       }
     }
   }
@@ -91,6 +93,35 @@ object ServerController {
     val changed = prefs.selectedTv != id
     prefs.selectedTv = id
     applyFilter(prefs, changed && !prefs.manualTv)
+  }
+
+  @Synchronized
+  fun forgetTv(context: Context, id: String): String? {
+    val current = checkNotNull(discovery) { "TV sunucusu çalışmıyor." }
+    var removedAddress: String? = null
+    current.forget(id) { saved ->
+      synchronized(peerLock) {
+        displayGeneration++
+        val prefs = ServerPrefs(context)
+        val selected = prefs.selectedTv == id
+        val address = access.forget(id, saved)
+        removedAddress = address
+        if (selected) {
+          prefs.selectedTv = null
+          prefs.knownTvIdentity = null
+        }
+        if (address != null) {
+          if (keepConnectedIp == address) keepConnectedIp = null
+          if (prefs.allowedIp == address) {
+            prefs.allowedIp = null
+            prefs.manualTv = false
+          }
+          if (core.snapshot().candidateIp == address) core.showCandidate(null)
+        }
+        applyFilter(prefs)
+      }
+    }
+    return removedAddress
   }
 
   @Synchronized

@@ -63,7 +63,8 @@ internal class RemoteSubtitlePipeline(
   private val overlay = OverlayTracker()
   private val smartOverlay = SmartOverlayTracker()
   private val phone = PhoneScreen()
-  private val smartPhone = SmartPhoneTracker()
+  private val smartPhone = SmartPhoneTracker(stableChat = true)
+  private var lastChatSources: List<String>? = null
   private val phoneLayout = TvOverlayLayout.PhoneLayout()
   private val hud = HudFilter()
   private val cache = object : LinkedHashMap<String, String>(128, .75f, true) {
@@ -257,6 +258,7 @@ internal class RemoteSubtitlePipeline(
       ocrBusy = false
       if (closed || request != scanEpoch) return
       if (!success) {
+        lastChatSources = null
         update { it.copy(ocr = "Telefon modu metni okuyamadı") }
         return
       }
@@ -268,8 +270,12 @@ internal class RemoteSubtitlePipeline(
         if (reader != null) results += reader.messages(chatLines)
         smartPhone.observe(scan, results, SystemClock.elapsedRealtime(), cacheLookup = { smartCache.lookup(ctx, it) })
         val ready = smartPhone.visible()
-        rememberDetections(ready.map { it.source }, frameStarted)
-        update { it.copy(ocr = "Telefon modu · ${ready.size} blok", english = ready.joinToString(" · ") { msg -> msg.source }.take(420)) }
+        val sources = ready.map { it.source }
+        if (sources != lastChatSources) {
+          lastChatSources = sources
+          rememberDetections(sources, frameStarted)
+          update { it.copy(ocr = "Telefon modu · ${ready.size} blok", english = sources.joinToString(" · ").take(420)) }
+        }
       } else {
         phone.observe(scan, results, SystemClock.elapsedRealtime())
         val ready = phone.visible()
@@ -567,7 +573,7 @@ internal class RemoteSubtitlePipeline(
     val ctx = smartCacheContext()
     smartPhone.applyCachedTranslations { smartCache.lookup(ctx, it) }
     val visible = smartPhone.visible()
-    requestTranslationsSmart(visible.filter { it.translated == null }.map { it.source to it.canonicalKey }, now)
+    requestTranslationsSmart(smartPhone.translationRequests(), now)
     val inputs = visible.mapNotNull { item ->
       item.translated?.let { OverlayBox(item.id, it, item.rect, 0, item.bubble) }
     }
@@ -586,7 +592,9 @@ internal class RemoteSubtitlePipeline(
         if (clients > 0) visible.filter { item ->
           item.translated != null && previousOverlay.none { it.id == item.id && it.text == item.translated }
         }.forEach { item -> detectedAt[memoryText(item.source)]?.let { TranslationMetrics.record("phoneToWebSocket", it) } }
-        update { state -> state.copy(turkish = boxes.joinToString(" · ") { it.text }.take(420)) }
+        if (previousOverlay.map { it.text } != boxes.map { it.text }) {
+          update { state -> state.copy(turkish = boxes.joinToString(" · ") { it.text }.take(420)) }
+        }
         previousOverlay = boxes
       }
       tvOverlayExpires = now + PhoneScreen.RENEW_AFTER_MS
@@ -864,6 +872,7 @@ internal class RemoteSubtitlePipeline(
     scanEpoch++
     retries.clear()
     dialogue = expo.modules.ps5translator.core.DialogueWindow()
+    lastChatSources = null
     nextPhoneAudit = 0L
     lastScanAt = 0L
     handler.removeCallbacks(tick)

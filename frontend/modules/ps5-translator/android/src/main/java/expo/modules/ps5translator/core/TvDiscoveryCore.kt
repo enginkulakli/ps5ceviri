@@ -17,6 +17,7 @@ internal interface TvPairingStore {
   fun pairedIds(): List<String>
   fun readKey(id: String): ByteArray?
   fun saveKey(id: String, key: ByteArray)
+  fun removePeer(id: String)
   fun readVerifiedAddress(id: String): String?
   fun saveVerifiedAddress(id: String, address: String)
 }
@@ -57,6 +58,29 @@ internal class TvDiscoveryCore(
   }
 
   private val identity = store.identity
+  private val peerGate = Any()
+
+  // Serialize revocation with discover/authenticate, including callbacks. A
+  // challenge issued before deletion must never restore either key or IP.
+  fun forget(id: String, onRemoved: (String?) -> Unit = {}) = synchronized(peerGate) {
+    require(DeviceDiscoveryProof.validId(id) && id in store.pairedIds())
+    val address = pairedAddresses[id] ?: store.readVerifiedAddress(id)
+    store.removePeer(id)
+    pairedAddresses.remove(id)
+    sessions.entries.forEach { (conn, exchange) ->
+      synchronized(exchange) {
+        if (exchange.id == id) {
+          exchange.finished = true
+          exchange.key?.fill(0)
+          exchange.key = null
+          exchange.pairing = null
+          sessions.remove(conn, exchange)
+          runCatching { conn.close(CloseFrame.POLICY_VALIDATION) }
+        }
+      }
+    }
+    onRemoved(address)
+  }
   private val sessions = ConcurrentHashMap<WebSocket, Exchange>()
   private val pairedAddresses = ConcurrentHashMap<String, String>()
   @Volatile private var server: Inner? = null
@@ -281,6 +305,11 @@ internal class TvDiscoveryCore(
     }
 
     override fun onMessage(conn: WebSocket, message: String) {
+      synchronized(peerGate) { handle(conn, message) }
+    }
+
+    private fun handle(conn: WebSocket, message: String) {
+      if (stopped || server !== this) return
       val exchange = sessions[conn] ?: return conn.close(CloseFrame.POLICY_VALIDATION)
       try {
         synchronized(exchange) {

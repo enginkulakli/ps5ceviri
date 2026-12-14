@@ -39,4 +39,4 @@ jobs:
             bash .github/workflows/prepare-arm64.sh app-release.apk
             python3 tests/native/screen_on_ui.py 4.1.5 || { adb logcat -d -b crash | head -80; adb logcat -d | grep -Ei 'psaltyazicevirmen|ReactNativeJS|FATAL EXCEPTION' | tail -45; exit 1; }
             bash .github/workflows/prepare-arm64.sh current/app-release.apk
-            python3 tests/native/screen_on_ui.py 4.2.2 || { adb logcat -d -b crash | head -80; adb logcat -d | grep -Ei 'psaltyazicevirmen|ReactNativeJS|FATAL EXCEPTION' | tail -45; exit 1; }
+            python3 tests/native/screen_on_ui.py 4.2.3 || { adb logcat -d -b crash | head -80; adb logcat -d | grep -Ei 'psaltyazicevirmen|ReactNativeJS|FATAL EXCEPTION' | tail -45; exit 1; }

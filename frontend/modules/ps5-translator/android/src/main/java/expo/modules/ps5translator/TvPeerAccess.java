@@ -34,6 +34,18 @@ final class TvPeerAccess {
         this.manualAddress = manualAddress;
     }
 
+    // Resolve ownership before discarding the live proof. A recycled DHCP
+    // address now verified for another TV must not revoke that TV.
+    synchronized String forget(String id, String savedAddress) {
+        String address = addresses.remove(id);
+        deadlines.remove(id);
+        if (id.equals(selected)) selected = null;
+        if (address == null) address = savedAddress;
+        if (address == null || addresses.containsValue(address)) return null;
+        if (address.equals(manualAddress)) manualAddress = null;
+        return address;
+    }
+
     synchronized String selectedVerifiedAddress() { return addresses.get(selected); }
 
     synchronized String effectiveAddress() { return manual ? manualAddress : addresses.get(selected); }
