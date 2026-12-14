@@ -568,7 +568,9 @@ internal class RemoteSubtitlePipeline(
     smartPhone.applyCachedTranslations { smartCache.lookup(ctx, it) }
     val visible = smartPhone.visible()
     requestTranslationsSmart(visible.filter { it.translated == null }.map { it.source to it.canonicalKey }, now)
-    val inputs = visible.mapNotNull { item -> item.translated?.let { OverlayBox(item.id, it, item.rect, 0) } }
+    val inputs = visible.mapNotNull { item ->
+      item.translated?.let { OverlayBox(item.id, it, item.rect, 0, item.bubble) }
+    }
     val changed = inputs != lastLayoutInputs
     if (changed) {
       lastLayoutInputs = inputs

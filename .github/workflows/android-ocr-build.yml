@@ -20,6 +20,7 @@ on:
       - fix/v4.1.1-network-discovery
       - fix/v4.1.5-translation-stability
       - feature/v4.2.0-dialogue-bubbles
+      - feature/v4.2.1-smart-bubbles
     paths:
       - 'frontend/**'
       - 'tests/native/**'
@@ -112,7 +113,8 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: enginkulakli/-eviri
-          ref: 0f5902ffe1b15ec6f58e9d2a8ba8a978df524d6f
+          ref: 9d7c85066b1fd189c26a5dede2f6f464305a0146
+          fetch-depth: 0
           path: companion-tv
           persist-credentials: false
       - name: Verify OCR modes, region geometry, LAN proofs, and saved consoles
@@ -124,17 +126,20 @@ jobs:
           logging=$(find "$compiler" -maxdepth 1 -name 'slf4j-api-*.jar' -print -quit)
           curve=$(find "$cache/org.whispersystems/curve25519-java/0.5.0" -name "*.jar" -print -quit)
           test -f "$curve" && test -f "$socket" && test -f "$stdlib" && test -f "$logging"
+          export CHAT_FIXTURE="$RUNNER_TEMP/chat.json"
           TIZEN_INTEROP_TEST="$GITHUB_WORKSPACE/companion-tv/tests/android-interop.cjs" KOTLIN_COMPILER_DIR="$compiler" NATIVE_TEST_CLASSPATH="$stdlib:$socket:$logging:$curve" bash tests/native/run_core_checks.sh
-      - name: Verify ARM64 APK and upgrade signature against build 19
-        if: github.ref == 'refs/heads/feature/v4.2.0-dialogue-bubbles'
+          git -C companion-tv show 0f5902ffe1b15ec6f58e9d2a8ba8a978df524d6f:Ps5AltyaziTV/js/text-overlay.js > "$RUNNER_TEMP/legacy.js"
+          node companion-tv/tests/check-wire.cjs "$CHAT_FIXTURE" "$RUNNER_TEMP/legacy.js"
+      - name: Verify ARM64 APK and upgrade signature against build 20
+        if: github.ref == 'refs/heads/feature/v4.2.1-smart-bubbles'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           baseline="$RUNNER_TEMP/baseline"
           mkdir -p "$baseline"
-          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16703155809/zip" > "$baseline.zip"
-          echo "60b0303499c8c334459fe65a943e9a4da1ea1c68da84b22c69e25a2bc081d0d2  $baseline.zip" | sha256sum -c -
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16704284340/zip" > "$baseline.zip"
+          echo "42f2ed16b34e9c508da429a5d29dffafde917810d61e13652339925eea12e66b  $baseline.zip" | sha256sum -c -
           unzip -q "$baseline.zip" -d "$baseline"
           old=$(find "$baseline" -type f -name '*.apk' -print -quit)
           apk=frontend/android/app/build/outputs/apk/release/app-release.apk
@@ -152,8 +157,8 @@ jobs:
               return dict(re.findall(r"(\w+)='([^']*)'", line))
           old, new = sys.argv[1:]
           a, b = metadata(old), metadata(new)
-          assert (a["versionName"], a["versionCode"]) == ("4.1.6", "19"), a
-          assert (b["versionName"], b["versionCode"]) == ("4.2.0", "20"), b
+          assert (a["versionName"], a["versionCode"]) == ("4.2.0", "20"), a
+          assert (b["versionName"], b["versionCode"]) == ("4.2.1", "21"), b
           assert a["name"] == b["name"], "Package changed"
           with zipfile.ZipFile(new) as apk:
               assert {p.split("/")[1] for p in apk.namelist() if p.startswith("lib/") and p.endswith(".so")} == {"arm64-v8a"}
@@ -188,7 +193,7 @@ jobs:
           script: bash tests/native/android_ddp_checks.sh
 
   installed-settings:
-    if: github.ref == 'refs/heads/feature/v4.2.0-dialogue-bubbles'
+    if: github.ref == 'refs/heads/feature/v4.2.1-smart-bubbles'
     needs: apk
     uses: ./.github/workflows/screen-on-ui.yml
     permissions:

@@ -54,13 +54,19 @@ fun main() {
       cache.put(ctx,b.source,"İstasyonda görüşürüz. ".repeat(8))
     }
     tracker.applyCachedTranslations { cache.lookup(ctx,it) }
-    val boxes = tracker.visible().map { OverlayBox(it.id,it.translated!!,it.rect,1000) }
+    val boxes = tracker.visible().map { OverlayBox(it.id,it.translated!!,it.rect,1000,it.bubble) }
     val placed = layout.arrangeAnchored(boxes,boxes.map { it.id }.toSet())
     check(placed.all { box -> messages.any { it.rect.overlap(box.rect) > .999 && it.rect.w == box.rect.w } })
     if (last != placed) updates++
     last = placed
   }
   check(requests == 3 && updates == 1)
+  val payload = OverlayMessage(w,h,last).encode()
+  check(payload.contains("\"bubble\":{\"v\":1,\"rgb\":14540253,\"lines\":2,\"align\":\"left\"}"))
+  check(!OverlayMessage(w,h,last.map { it.copy(bubble = null) }).encode().contains("\"bubble\""))
+  System.getenv("CHAT_FIXTURE")?.let { java.io.File(it).writeText(payload) }
+  tracker.observe(null,messages.map { it.copy(bubble = it.bubble!!.copy(rgb=it.bubble.rgb+1)) },60500)
+  check(tracker.visible().map { it.bubble } == messages.map { it.bubble })
   val moved = messages.drop(1).map { it.copy(rect=it.rect.copy(y=it.rect.y-.18)) }
   tracker.observe(null,moved + DetectedText("New arrival",FrameRect(.50,.63,.2,.05)),61000,{cache.lookup(ctx,it)})
   check(tracker.visible().none { it.source == messages.first().text })

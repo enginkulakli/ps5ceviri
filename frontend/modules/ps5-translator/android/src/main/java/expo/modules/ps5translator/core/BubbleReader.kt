@@ -4,7 +4,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 internal enum class Lane { LEFT, RIGHT, UNKNOWN }
-internal data class Bubble(val rgb: Int, val lane: Lane = Lane.UNKNOWN) {
+internal data class Bubble(val rgb: Int, val lane: Lane = Lane.UNKNOWN, val lines: Int = 1) {
   val darkInk get() = ((rgb shr 16 and 255)*299 + (rgb shr 8 and 255)*587 + (rgb and 255)*114) > 150000
 }
 
@@ -97,7 +97,7 @@ internal class BubbleReader(private val w: Int, private val h: Int, private val 
         box.cx > center+.008 -> Lane.RIGHT
         else -> Lane.UNKNOWN
       }
-      DetectedText(text.take(420), box, Bubble(first.color,lane))
+      DetectedText(text.take(420), box, Bubble(first.color and 0xffffff, lane, ordered.size.coerceIn(1,20)))
     }
     return (result + SmartOcr.group(fallback)).sortedBy { it.rect.y }.take(48)
   }

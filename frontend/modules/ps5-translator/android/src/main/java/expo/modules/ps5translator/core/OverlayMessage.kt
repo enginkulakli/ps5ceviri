@@ -15,7 +15,7 @@ internal data class FrameRect(val x: Double, val y: Double, val w: Double, val h
   }
 }
 
-internal data class OverlayBox(val id: Long, val text: String, val rect: FrameRect, val ttlMs: Long)
+internal data class OverlayBox(val id: Long, val text: String, val rect: FrameRect, val ttlMs: Long, val bubble: Bubble? = null)
 
 internal data class OverlayMessage(val frameWidth: Int, val frameHeight: Int, val blocks: List<OverlayBox>) {
   fun encode(): String = buildString {
@@ -27,7 +27,18 @@ internal data class OverlayMessage(val frameWidth: Int, val frameHeight: Int, va
       SubtitleMessage.appendQuoted(this, block.text)
       append(",\"x\":").append(block.rect.x).append(",\"y\":").append(block.rect.y)
       append(",\"w\":").append(block.rect.w).append(",\"h\":").append(block.rect.h)
-      append(",\"ttlMs\":").append(block.ttlMs).append('}')
+      append(",\"ttlMs\":").append(block.ttlMs)
+      block.bubble?.let { paint ->
+        val align = when (paint.lane) {
+          Lane.LEFT -> "left"
+          Lane.RIGHT -> "right"
+          Lane.UNKNOWN -> "center"
+        }
+        append(",\"bubble\":{\"v\":1,\"rgb\":").append(paint.rgb and 0xffffff)
+        append(",\"lines\":").append(paint.lines.coerceIn(1, 20))
+        append(",\"align\":\"").append(align).append("\"}")
+      }
+      append('}')
     }
     append("]}")
   }

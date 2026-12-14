@@ -213,7 +213,11 @@ internal class SmartPhoneTracker(
           contentMatch.copy(
             rect = smoothedRect,
             bubble = det.bubble?.let { b ->
-              if (b.lane == Lane.UNKNOWN) b.copy(lane = contentMatch.bubble?.lane ?: Lane.UNKNOWN) else b
+              val previous = contentMatch.bubble
+              val side = if (b.lane == Lane.UNKNOWN) previous?.lane ?: Lane.UNKNOWN else b.lane
+              // Freeze small decoder colour fluctuations against the last published swatch.
+              val color = if (previous != null && similarPaint(previous.rgb, b.rgb)) previous.rgb else b.rgb
+              b.copy(lane = side, rgb = color)
             },
             verifiedAt = now,
             missed = 0,
@@ -327,6 +331,11 @@ internal class SmartPhoneTracker(
    * Dead-zone box stabilization: tiny OCR box size/position trembles (< 1.2%) are absorbed completely
    * so boxes stay rock-steady; real scrolling or layout shifts track immediately.
    */
+  private fun similarPaint(a: Int, b: Int) =
+    abs((a and 255) - (b and 255)) <= 8 &&
+    abs(((a shr 8) and 255) - ((b shr 8) and 255)) <= 8 &&
+    abs(((a shr 16) and 255) - ((b shr 16) and 255)) <= 8
+
   private fun smoothRect(old: FrameRect, incoming: FrameRect): FrameRect {
     val dx = abs(old.x - incoming.x)
     val dy = abs(old.y - incoming.y)
