@@ -81,7 +81,7 @@ def run():
     switch(nodes(), "true")
     tap(switch(settings(), "true"))
     switch(settings(), "false")
-    print("4.2.1 visible without scrolling, enabled and disabled preferences survived relaunch")
+    print("4.2.2 visible without scrolling, enabled and disabled preferences survived relaunch")
 
 
 try:

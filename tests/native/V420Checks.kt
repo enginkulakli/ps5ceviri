@@ -61,7 +61,11 @@ fun main() {
     last = placed
   }
   check(requests == 3 && updates == 1)
-  val payload = OverlayMessage(w,h,last).encode()
+  val payload = OverlayMessage(w,h,last,phone = true).encode()
+  check(payload.contains("\"phone\":true"))
+  val plain = last.map { it.copy(bubble = null) }
+  check(!OverlayMessage(w,h,plain).encode().contains("\"phone\""))
+  check(OverlayMessage(w,h,plain,phone = true).copy(blocks = plain.take(1)).encode().contains("\"phone\":true"))
   check(payload.contains("\"bubble\":{\"v\":1,\"rgb\":14540253,\"lines\":2,\"align\":\"left\"}"))
   check(!OverlayMessage(w,h,last.map { it.copy(bubble = null) }).encode().contains("\"bubble\""))
   System.getenv("CHAT_FIXTURE")?.let { java.io.File(it).writeText(payload) }

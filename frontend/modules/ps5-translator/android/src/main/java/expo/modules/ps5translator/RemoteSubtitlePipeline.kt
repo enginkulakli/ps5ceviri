@@ -580,7 +580,7 @@ internal class RemoteSubtitlePipeline(
     if (changed || (lastLayout.isNotEmpty() && now >= tvOverlayExpires)) {
       val started = System.nanoTime()
       val boxes = lastLayout.map { it.copy(ttlMs = PhoneScreen.LEASE_MS) }
-      val clients = ServerController.core.sendOverlay(OverlayMessage(videoWidth, videoHeight, boxes))
+      val clients = ServerController.core.sendOverlay(OverlayMessage(videoWidth, videoHeight, boxes, phone = true))
       TranslationMetrics.record("websocket", started)
       if (changed) {
         if (clients > 0) visible.filter { item ->

@@ -17,7 +17,7 @@ internal data class FrameRect(val x: Double, val y: Double, val w: Double, val h
 
 internal data class OverlayBox(val id: Long, val text: String, val rect: FrameRect, val ttlMs: Long, val bubble: Bubble? = null)
 
-internal data class OverlayMessage(val frameWidth: Int, val frameHeight: Int, val blocks: List<OverlayBox>) {
+internal data class OverlayMessage(val frameWidth: Int, val frameHeight: Int, val blocks: List<OverlayBox>, val phone: Boolean = false) {
   fun encode(): String = buildString {
     append("{\"type\":\"overlay\",\"frameWidth\":").append(frameWidth)
     append(",\"frameHeight\":").append(frameHeight).append(",\"blocks\":[")
@@ -40,6 +40,8 @@ internal data class OverlayMessage(val frameWidth: Int, val frameHeight: Int, va
       }
       append('}')
     }
-    append("]}")
+    append(']')
+    if (phone) append(",\"phone\":true")
+    append('}')
   }
 }
