@@ -37,4 +37,3 @@ public final class TvDiscoveryChecks {
         System.out.println("TV policy: 30 orderings passed; moved ID, removal and recycled IP passed");
     }
 }
-

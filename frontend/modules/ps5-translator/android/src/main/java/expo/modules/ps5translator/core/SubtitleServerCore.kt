@@ -396,8 +396,8 @@ class SubtitleServerCore(
           val ttl = current?.blocks?.minOfOrNull { it.ttlMs } ?: 0L
           val active = current != null && monotonicMs() - overlaySentAt < ttl
           val reply = when {
-            message == """{"type":"phoneSync"}""" -> if (active) current!!.encode() else return
-            active -> """{"type":"pong","phoneTtl":$ttl,"phoneCount":${current!!.blocks.size}}"""
+            message == """{"type":"phoneSync"}""" -> if (active) current.encode() else return
+            active -> """{"type":"pong","phoneTtl":$ttl,"phoneCount":${current.blocks.size}}"""
             else -> """{"type":"pong"}"""
           }
           runCatching { conn.send(reply) }

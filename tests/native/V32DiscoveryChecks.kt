@@ -383,10 +383,14 @@ private fun checkPhoneLease() {
   val server = SubtitleServerCore(onChange = {}, strictFilter = true, authenticatedPeer = { true })
   val port = freePort()
   val ip = "127.0.0.1"
+  // Strict mode intentionally ignores the startup address. Production
+  // applies the verified peer filter separately in ServerController.
+  server.setAllowedIp(ip)
   check(server.start(port, ip) == null)
   try {
     val socket = TestWsClient("ws://$ip:$port")
     check(socket.connectBlocking(3,TimeUnit.SECONDS))
+    waitUntil { server.clientCount() == 1 }
     socket.send("""{"type":"hello","subtitleVersion":3}""")
     waitUntil { server.overlayClientCount() == 1 }
     val snap = OverlayMessage(1280,720,(1..5).map { i ->
