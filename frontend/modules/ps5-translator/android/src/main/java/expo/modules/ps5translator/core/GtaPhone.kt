@@ -1,0 +1,258 @@
+package expo.modules.ps5translator.core
+
+import java.nio.ByteBuffer
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+/** Pixel-only probe for the portrait handset in GTA's 16:9 Remote Play feed. */
+internal class GtaPhoneDetector {
+  data class Hit(val screen: FrameRect, val frame: Boolean, val edges: Boolean,
+                 val status: Boolean, val bubbles: Boolean, val continuity: Int) {
+    val score get() = (if (frame) 1 else 0) + (if (edges) 1 else 0) +
+      (if (status) 1 else 0) + (if (bubbles) 1 else 0)
+  }
+
+  private companion object {
+    const val W = 256
+    const val H = 144
+    const val STEP = 2
+    const val CONTRAST = 26
+    val tilts = intArrayOf(0, -1, 1, -2, 2)
+  }
+  private val pixels = IntArray(W * H)
+  private val rising = IntArray(W)
+  private val falling = IntArray(W)
+  private val offsets = IntArray(H)
+
+  // Absolute reads leave the MediaCodec planes untouched. No bitmap or chroma conversion.
+  fun detect(yPlane: ByteBuffer, width: Int, height: Int, rowStride: Int, pixelStride: Int,
+             left: Int = 0, top: Int = 0): Hit? {
+    if (width < W || height < H || width.toDouble()/height !in 1.65..1.90 ||
+      rowStride <= 0 || pixelStride <= 0 || left < 0 || top < 0) return null
+    val start = yPlane.position() + top * rowStride + left * pixelStride
+    if (start.toLong() + (height-1L)*rowStride + (width-1L)*pixelStride >= yPlane.limit()) return null
+    for (y in 0 until H) {
+      val row = start + (2*y+1)*height/(2*H)*rowStride
+      for (x in 0 until W) {
+        pixels[y*W+x] = yPlane.get(row + (2*x+1)*width/(2*W)*pixelStride).toInt() and 255
+      }
+    }
+    var best: Hit? = null
+    var ambiguous = false
+    // A slight lean is common while the player is moving. Vote for pairs
+    // of vertical edges in the same orientation, then inspect only those pairs.
+    for (tilt in tilts) {
+      var remaining = 48
+      rising.fill(0)
+      falling.fill(0)
+      for (y in 0 until H) {
+        val shift = ((y-H/2)*tilt/20.0).roundToInt()
+        offsets[y] = shift
+        if (y % STEP != 0) continue
+        val row = y*W + shift
+        for (x in maxOf(2,2-shift) until minOf(W-2,W-2-shift)) {
+          val diff = pixels[row+x+1] - pixels[row+x-2]
+          if (diff >= CONTRAST) rising[x]++ else if (diff <= -CONTRAST) falling[x]++
+        }
+      }
+      // Evaluate strong pairs first. Busy scenery can otherwise exhaust
+      // the budget from the left before we reach the phone on the right.
+      val strong = ((rising.maxOrNull() ?: 0) + (falling.maxOrNull() ?: 0)) * 4 / 5
+      for (pass in 0..1) for (l in 3 until W-27) {
+        if (remaining <= 0) break
+        if (rising[l] < 22 || rising[l] <= rising[l-1] || rising[l] < rising[l+1]) continue
+        for (r in l+24..minOf(W-4,l+74)) {
+          if (falling[r] < 22 || falling[r] <= falling[r-1] || falling[r] < falling[r+1]) continue
+          if ((rising[l] + falling[r] >= strong) != (pass == 0)) continue
+          if (--remaining < 0) break
+          val hit = assess(l,r) ?: continue
+          val previous = best
+          if (previous == null || hit.score > previous.score) {
+            best = hit
+            ambiguous = false
+          } else if (hit.score == previous.score) {
+            // Two equally plausible, spatially distinct phones are ambiguous.
+            if (hit.screen.overlap(previous.screen) < .35 &&
+              abs(hit.continuity - previous.continuity) <= 8) ambiguous = true
+            if (hit.continuity > previous.continuity) best = hit
+          }
+        }
+      }
+    }
+    return if (ambiguous) null else best
+  }
+
+  private fun value(x: Int, y: Int) = pixels[y*W+(x+offsets[y]).coerceIn(0,W-1)]
+
+  private fun assess(l: Int, r: Int): Hit? {
+    val w = r-l
+    var first = -1
+    var last = -1
+    // Ignore isolated edge pairs in the moving scene above and below
+    // the display. Keep the longest run of locally continuous rails.
+    var history = 0
+    var start = -1
+    var end = -1
+    for (y in 2 until H-2) {
+      val paired = value(l+1,y)-value(l-2,y) >= CONTRAST && value(r-2,y)-value(r+1,y) >= CONTRAST
+      history = ((history shl 1) and 255) or (if (paired) 1 else 0)
+      if (!paired || Integer.bitCount(history) < 5) continue
+      if (start < 0 || y-end > 12) start = y - (31 - Integer.numberOfLeadingZeros(history))
+      end = y
+      if (end-start > last-first) { first = start; last = end }
+    }
+    val h = last-first+1
+    if (h !in 64..137 || w*100 !in 38*h..65*h) return null
+    var both = 0
+    var bezel = 0
+    for (y in first..last) {
+      if (value(l+1,y)-value(l-2,y) < CONTRAST || value(r-2,y)-value(r+1,y) < CONTRAST) continue
+      both++
+      if (value(l-2,y) < 119 && value(r+1,y) < 119) bezel++
+    }
+    if (both*100 < h*76) return null
+
+    fun cap(y: Int, dir: Int): Int {
+      var n = 0
+      for (x in l+w/8 until r-w/8) {
+        val inside = value(x,(y+dir*4).coerceIn(0,H-1))
+        val outside = value(x,(y-dir*3).coerceIn(0,H-1))
+        if (inside-outside >= CONTRAST) n++
+      }
+      return n
+    }
+    // A perspective view or a rounded corner shortens one side. Search
+    // near each end for a continuous boundary, never down in the chat.
+    fun hasCap(end: Int, dir: Int): Boolean {
+      for (dy in -8..8) {
+        val y = end + dy
+        if (y in 2 until H-2 && cap(y,dir)*2 >= w) return true
+      }
+      return false
+    }
+    val edges = hasCap(first,1) && hasCap(last,-1)
+    // Two dark side rails and a bottom chin continuing below the display.
+    var chin = 0
+    if (last+4 < H) for (x in l until r) if (value(x,last+4) < 125) chin++
+    val frame = bezel*10 >= h*6 && chin*10 >= w*7
+    // Small separated icon/text clusters in the top strip, with blank
+    // space between them. A horizontal menu separator alone cannot qualify.
+    var groups = 0
+    var headerInk = 0
+    val inset = maxOf(2,w/24)
+    for (x in l+inset until r-inset) {
+      var low = 255
+      var high = 0
+      for (y in first+2..first+maxOf(6,h/12)) {
+        val v = value(x,y)
+        low = minOf(low,v)
+        high = maxOf(high,v)
+      }
+      if (high-low < 24) continue
+      headerInk++
+      groups = groups or when {
+        x-l < w*.26 -> 1
+        x-l in (w*.36).toInt()..(w*.64).toInt() -> 2
+        x-l > w*.74 -> 4
+        else -> 0
+      }
+    }
+    val status = Integer.bitCount(groups) >= 2 && headerInk*10 <= 6*w
+    // A stack of detached cards has gaps exposing the background all
+    // the way across both rails. Do not count that as a handset.
+    var breaks = 0
+    var interrupted = false
+    for (y in first+h/10 until last-h/12) {
+      val rail = (value(l-2,y)+value(r+1,y))/2
+      var visible = 0
+      for (x in l until r) if (value(x,y) > rail+18) visible++
+      val blank = visible*8 < w && abs(value(l+1,y)-value(l-2,y)) < CONTRAST &&
+        abs(value(r-2,y)-value(r+1,y)) < CONTRAST
+      if (blank && !interrupted && ++breaks >= 2) return null
+      interrupted = blank
+    }
+    // Look for multiple filled, inset horizontal message bands. Glyph
+    // holes are tolerated, full-width bars and tiny icons are excluded.
+    var bands = 0
+    var run = 0
+    var gap = 0
+    for (y in first+h/8..last-2) {
+      val a = value(l+inset,y)
+      val b = value(r-inset-1,y)
+      var count = 0
+      if (abs(a-b) <= 40) {
+        val bg = (a+b)/2
+        for (x in l+inset+1 until r-inset-1) if (abs(value(x,y)-bg) >= 28) count++
+      }
+      if (count*100 in 22*w..88*w) {
+        if (gap >= 2) run = 0
+        gap = 0
+        run++
+        if (run == maxOf(3,h/26)) bands++
+      } else gap++
+    }
+    val x0 = l + minOf(offsets[first],offsets[last])
+    val x1 = r + maxOf(offsets[first],offsets[last])
+    if (x0 < 0 || x1 > W) return null
+    return Hit(FrameRect(x0.toDouble()/W, first.toDouble()/H, (x1-x0).toDouble()/W, h.toDouble()/H),
+      frame, edges, status, bands >= 2, both*100/h)
+  }
+}
+
+/** Once a candidate appears, demand the very next two decoder frames, even during OCR. */
+internal class GtaPhoneGate {
+  var screen: FrameRect? = null
+    private set
+  private var candidate: FrameRect? = null
+  private var matches = 0
+  private var misses = 0
+  private var lastProbe = -1L
+  val uncertain get() = misses > 0
+
+  fun due(now: Long) = lastProbe < 0 || matches > 0 || misses > 0 || now-lastProbe >= 150
+
+  fun observe(hit: GtaPhoneDetector.Hit?, now: Long) {
+    val box = hit?.takeIf { it.score >= 3 }?.screen
+    if (lastProbe >= 0 && now-lastProbe > 400) matches = 0
+    lastProbe = now
+    val old = screen
+    if (old != null && box != null && old.distance(box) <= .22) {
+      candidate = null
+      matches = 0
+      misses = 0
+      if (old.distance(box) > .009 || abs(old.w-box.w) > .015 || abs(old.h-box.h) > .018) screen = box
+      return
+    }
+    // Confirm a large jump like a fresh detection, preserving the chat
+    // tracker if the same region reappears consistently at a new position.
+    val prior = candidate
+    matches = when {
+      box == null -> 0
+      prior != null && prior.distance(box) < .065 && abs(prior.h-box.h) < .09 -> matches+1
+      else -> 1
+    }
+    candidate = box
+    if (matches == 3) {
+      screen = box
+      matches = 0
+      misses = 0
+      candidate = null
+    } else if (old != null && ++misses >= 3) reset()
+  }
+
+  // Message identity and OCR coordinates stay relative to the handset.
+  // Reproject even when the phone moved but there was no reason to run OCR.
+  fun project(local: FrameRect): FrameRect {
+    val phone = screen ?: return local
+    return FrameRect(phone.x + phone.w * local.x, phone.y + phone.h * local.y,
+      phone.w * local.w, phone.h * local.h)
+  }
+
+  fun reset() {
+    screen = null
+    candidate = null
+    matches = 0
+    misses = 0
+    lastProbe = -1L
+  }
+}

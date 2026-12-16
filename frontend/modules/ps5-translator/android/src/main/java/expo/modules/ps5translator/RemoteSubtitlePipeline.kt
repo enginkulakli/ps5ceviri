@@ -12,6 +12,8 @@ import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import expo.modules.ps5translator.core.DetectedText
 import expo.modules.ps5translator.core.FrameRect
+import expo.modules.ps5translator.core.GtaPhoneDetector
+import expo.modules.ps5translator.core.GtaPhoneGate
 import expo.modules.ps5translator.core.GameGlossary
 import expo.modules.ps5translator.core.OverlayBox
 import expo.modules.ps5translator.core.OverlayMessage
@@ -62,6 +64,8 @@ internal class RemoteSubtitlePipeline(
   private var smartTracker = SmartSubtitleTracker(options.intervalMs, options.confirmations)
   private val overlay = OverlayTracker()
   private val smartOverlay = SmartOverlayTracker()
+  private val gtaDetector = GtaPhoneDetector()
+  private val gta = GtaPhoneGate()
   private val phone = PhoneScreen()
   private val smartPhone = SmartPhoneTracker(stableChat = true)
   private var lastChatSources: List<String>? = null
@@ -175,21 +179,44 @@ internal class RemoteSubtitlePipeline(
     prepare()
   }
 
-  private val smartMode get() = options.system == TranslationSystem.SMART
-  private val fullScreen get() = options.mode == TranslationMode.FULLSCREEN
-  private val phoneMode get() = options.mode == TranslationMode.PHONE
+  // Keep the user's selection intact across temporary switches and stream resets.
+  private val effectiveMode get() = gta.resolveMode(options.mode)
+  private val smartMode get() = options.system == TranslationSystem.SMART || gta.screen != null
+  private val fullScreen get() = effectiveMode == TranslationMode.FULLSCREEN
+  private val phoneMode get() = effectiveMode == TranslationMode.PHONE
   private val scanInterval get() = if (fullScreen) maxOf(options.intervalMs, 500) else options.intervalMs
 
-  fun needsFrame(now: Long): Boolean {
-    val interval = when (options.mode) {
+  private fun probeDue(now: Long) = options.mode != TranslationMode.PHONE && gta.due(now)
+
+  fun needsFrame(now: Long): Boolean = !closed && (probeDue(now) || ocrDue(now))
+
+  private fun ocrDue(now: Long): Boolean {
+    val interval = when (effectiveMode) {
       TranslationMode.PHONE -> PhoneScreen.PROBE_INTERVAL_MS
       TranslationMode.FULLSCREEN -> scanInterval
       TranslationMode.SUBTITLE -> if (smartMode) smartTracker.nextScanInterval(now) else tracker.nextScanInterval(now)
     }
-    return !closed && !ocrBusy && now - lastScanAt >= interval
+    return !ocrBusy && !gta.uncertain && (lastScanAt == 0L || now - lastScanAt >= interval)
   }
 
   fun process(image: Image) {
+    if (closed) return
+    val now = SystemClock.elapsedRealtime()
+    if (probeDue(now)) {
+      val bounds = image.cropRect
+      val y = image.planes[0]
+      val prior = gta.screen
+      gta.observe(gtaDetector.detect(y.buffer, bounds.width(), bounds.height(), y.rowStride,
+        y.pixelStride, bounds.left, bounds.top), now)
+      if ((prior == null) != (gta.screen == null)) {
+        resetRecognition()
+        update { it.copy(english = "", turkish = "", ocr = "Görüntü bekleniyor",
+          translation = if (modelReady) engineReady() else it.translation) }
+      } else if (gta.screen != prior) {
+        reconcile()
+      }
+    }
+    if (!ocrDue(now)) return
     val frameStarted = System.nanoTime()
     if (phoneMode) { processPhone(image, frameStarted); return }
     val screen = fullScreen
@@ -235,17 +262,24 @@ internal class RemoteSubtitlePipeline(
   private fun processPhone(image: Image, frameStarted: Long) {
     val now = SystemClock.elapsedRealtime()
     lastScanAt = now
-    val signature = image.phoneSignature()
+    val handset = gta.screen
+    val signature = image.phoneSignature(handset)
     val useSmart = smartMode
     val change = if (useSmart) smartPhone.inspect(signature, now) else phone.inspect(signature, now)
-    val scan = if (now >= nextPhoneAudit) PhoneScreen.Scan(signature, emptyList()) else change
+    // A detected handset is already a small ROI. Do not fragment a bubble
+    // further or include moving scenery in its change signature.
+    val scan = if (now >= nextPhoneAudit || (handset != null && change != null))
+      PhoneScreen.Scan(signature, emptyList()) else change
     TranslationMetrics.record("phoneProbe", frameStarted)
     if (scan == null) return
-    val reader = if (useSmart) runCatching { image.chatGrid() }.getOrNull() else null
+    val reader = if (useSmart) runCatching { image.chatGrid(handset) }.getOrNull() else null
     val chatLines = mutableListOf<OcrLine>()
     val regions = if (scan.full) listOf(FrameRect(0.0, 0.0, 1.0, 1.0)) else scan.regions
     val bounds = image.cropRect
     val captures = regions.map { region ->
+      if (handset != null) {
+        return@map region to SubtitleRegion(handset.x, handset.y, handset.w, handset.h).crop(image)
+      }
       val crop = region.pixelCrop(bounds.width(), bounds.height())
       val frame = SubtitleRegion(region.x, region.y, region.w, region.h).crop(image)
       FrameRect(crop.left.toDouble() / bounds.width(), crop.top.toDouble() / bounds.height(),
@@ -263,8 +297,8 @@ internal class RemoteSubtitlePipeline(
         return
       }
       if (scan.full) nextPhoneAudit = SystemClock.elapsedRealtime() + 5000L
-      videoWidth = signature.width
-      videoHeight = signature.height
+      videoWidth = bounds.width()
+      videoHeight = bounds.height()
       if (useSmart) {
         val ctx = smartCacheContext()
         if (reader != null) results += reader.messages(chatLines)
@@ -575,7 +609,7 @@ internal class RemoteSubtitlePipeline(
     val visible = smartPhone.visible()
     requestTranslationsSmart(smartPhone.translationRequests(), now)
     val inputs = visible.mapNotNull { item ->
-      item.translated?.let { OverlayBox(item.id, it, item.rect, 0, item.bubble) }
+      item.translated?.let { OverlayBox(item.id, it, gta.project(item.rect), 0, item.bubble) }
     }
     val changed = inputs != lastLayoutInputs
     if (changed) {
@@ -693,7 +727,7 @@ internal class RemoteSubtitlePipeline(
           reconcile()
           return
         }
-        val stillVisible = when (options.mode) {
+        val stillVisible = when (effectiveMode) {
           TranslationMode.PHONE -> smartPhone.visible().any { it.canonicalKey == dedupKey && it.translated == null }
           TranslationMode.FULLSCREEN -> smartOverlay.alive(SystemClock.elapsedRealtime(), screenTtl)
             .any { smartOverlay.seenInLatestFrame(it) && it.canonicalKey == dedupKey }
@@ -807,7 +841,7 @@ internal class RemoteSubtitlePipeline(
           reconcile()
           return
         }
-        val stillVisible = when (options.mode) {
+        val stillVisible = when (effectiveMode) {
           TranslationMode.PHONE -> phone.visible().any { it.key == normalized && it.translated == null }
           TranslationMode.FULLSCREEN -> overlay.alive(SystemClock.elapsedRealtime(), screenTtl)
             .any { overlay.seenInLatestFrame(it) && it.normalized == normalized }
@@ -869,6 +903,11 @@ internal class RemoteSubtitlePipeline(
   private fun scheduleAt(time: Long, now: Long) { handler.postDelayed(tick, maxOf(1, time - now)) }
 
   fun resetStream() {
+    gta.reset()
+    resetRecognition()
+  }
+
+  private fun resetRecognition() {
     scanEpoch++
     retries.clear()
     dialogue = expo.modules.ps5translator.core.DialogueWindow()
@@ -905,6 +944,9 @@ internal class RemoteSubtitlePipeline(
     provider.close()
   }
 }
+
+internal fun GtaPhoneGate.resolveMode(selected: TranslationMode): TranslationMode =
+  if (screen != null) TranslationMode.PHONE else selected
 
 private class HudFilter {
   private data class Seen(val x: Float, val y: Float, val start: Long, val last: Long)

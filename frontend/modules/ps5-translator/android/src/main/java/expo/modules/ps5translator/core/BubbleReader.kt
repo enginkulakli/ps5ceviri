@@ -9,7 +9,7 @@ internal data class Bubble(val rgb: Int, val lane: Lane = Lane.UNKNOWN, val line
 }
 
 /** A bounded colour grid, sampled only on OCR scans. No frame is retained by the tracker. */
-internal class BubbleReader(private val w: Int, private val h: Int, private val pixel: (Int,Int) -> Int) {
+internal class BubbleReader(private val w: Int, private val h: Int, private val handsetCrop: Boolean = false, private val pixel: (Int,Int) -> Int) {
   private data class Hit(val line: OcrLine, val box: FrameRect, val color: Int)
 
   private fun near(a: Int, b: Int) = abs((a shr 16 and 255)-(b shr 16 and 255)) +
@@ -44,7 +44,7 @@ internal class BubbleReader(private val w: Int, private val h: Int, private val 
     }
     val x = edge(l,-1,em*12,t,bottom,true) ?: return null
     val x2 = edge(right,1,em*12,t,bottom,true) ?: return null
-    if (minOf(l-x,x2-right) > em*2 || x2-x > w*.70) return null
+    if (minOf(l-x,x2-right) > em*2 || x2-x > w * (if (handsetCrop) .94 else .70)) return null
     val y = edge(t,-1,em*9,x,x2,false) ?: return null
     val y2 = edge(bottom,1,em*9,x,x2,false) ?: return null
     if (y2-y > em*10 || y2-y > h*.31 || x2-x < em*1.4) return null

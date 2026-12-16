@@ -21,6 +21,7 @@ on:
       - fix/v4.1.5-translation-stability
       - feature/v4.2.0-dialogue-bubbles
       - feature/v4.2.1-smart-bubbles
+      - feature/gta-auto-phone
     paths:
       - 'frontend/**'
       - 'tests/native/**'
@@ -131,16 +132,16 @@ jobs:
           git -C companion-tv show 0f5902ffe1b15ec6f58e9d2a8ba8a978df524d6f:Ps5AltyaziTV/js/text-overlay.js > "$RUNNER_TEMP/legacy.js"
           python3 -c 'import json, os; assert json.load(open(os.environ["CHAT_FIXTURE"]))["phone"] is True'
           node companion-tv/tests/check-wire.cjs "$CHAT_FIXTURE" "$RUNNER_TEMP/legacy.js"
-      - name: Verify ARM64 APK and upgrade signature against build 22
-        if: github.ref == 'refs/heads/feature/v4.2.1-smart-bubbles'
+      - name: Verify ARM64 APK and upgrade signature against build 23
+        if: github.ref == 'refs/heads/feature/v4.2.1-smart-bubbles' || github.ref == 'refs/heads/feature/gta-auto-phone'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           baseline="$RUNNER_TEMP/baseline"
           mkdir -p "$baseline"
-          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16745520121/zip" > "$baseline.zip"
-          echo "080958ec214dc0d6129d2636aa960363c310f7e2e2303c7e3f193841135410ac  $baseline.zip" | sha256sum -c -
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16762872726/zip" > "$baseline.zip"
+          echo "ca11a37f807e0724c53df8254ea4c8315c951dc03dba891b45b0577dbfbfe62b  $baseline.zip" | sha256sum -c -
           unzip -q "$baseline.zip" -d "$baseline"
           old=$(find "$baseline" -type f -name '*.apk' -print -quit)
           apk=frontend/android/app/build/outputs/apk/release/app-release.apk
@@ -150,6 +151,7 @@ jobs:
             "$tools/apksigner" verify --verbose "$file"
             "$tools/aapt" dump badging "$file" > "$file.badging"
           done
+          echo "eafaa2d0b5616e79b768383eb1e920c3b4f735a5b1e844b5309c24c367e7aadb  $old" | sha256sum -c -
           java --class-path "$tools/lib/apksigner.jar" tests/native/VerifyUpgradeSigners.java "$old" "$apk"
           python3 - "$old" "$apk" <<'PYVERIFY'
           import hashlib, pathlib, re, sys, zipfile
@@ -158,9 +160,9 @@ jobs:
               return dict(re.findall(r"(\w+)='([^']*)'", line))
           old, new = sys.argv[1:]
           a, b = metadata(old), metadata(new)
-          assert (a["versionName"], a["versionCode"]) == ("4.2.2", "22"), a
-          assert (b["versionName"], b["versionCode"]) == ("4.2.3", "23"), b
-          assert a["name"] == b["name"], "Package changed"
+          assert (a["versionName"], a["versionCode"]) == ("4.2.3", "23"), a
+          assert (b["versionName"], b["versionCode"]) == ("4.3.0", "24"), b
+          assert a["name"] == b["name"] == "com.emergent.psaltyazicevirmen.g218pl", "Package changed"
           with zipfile.ZipFile(new) as apk:
               assert {p.split("/")[1] for p in apk.namelist() if p.startswith("lib/") and p.endswith(".so")} == {"arm64-v8a"}
           print("Package", b["name"], "version", b["versionName"], b["versionCode"])
@@ -194,7 +196,7 @@ jobs:
           script: bash tests/native/android_ddp_checks.sh
 
   installed-settings:
-    if: github.ref == 'refs/heads/feature/v4.2.1-smart-bubbles'
+    if: github.ref == 'refs/heads/feature/v4.2.1-smart-bubbles' || github.ref == 'refs/heads/feature/gta-auto-phone'
     needs: apk
     uses: ./.github/workflows/screen-on-ui.yml
     permissions:

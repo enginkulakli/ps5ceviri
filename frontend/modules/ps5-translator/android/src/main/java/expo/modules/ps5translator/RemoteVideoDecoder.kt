@@ -121,19 +121,27 @@ internal data class SubtitleRegion(val x: Double, val y: Double, val width: Doub
   }
 }
 
-internal fun Image.phoneSignature(): PhoneSignature {
+internal fun Image.phoneSignature(screen: FrameRect? = null): PhoneSignature {
   val bounds = cropRect
   val plane = planes[0]
   val bytes = plane.buffer
-  val origin = bytes.position() + bounds.top * plane.rowStride + bounds.left * plane.pixelStride
-  return PhoneSignature.sample(bounds.width(), bounds.height()) { x, y ->
+  val crop = screen?.pixelCrop(bounds.width(), bounds.height())
+  val origin = bytes.position() + (bounds.top + (crop?.top ?: 0)) * plane.rowStride +
+    (bounds.left + (crop?.left ?: 0)) * plane.pixelStride
+  return PhoneSignature.sample(crop?.width ?: bounds.width(), crop?.height ?: bounds.height()) { x, y ->
     bytes.get(origin + y * plane.rowStride + x * plane.pixelStride).toInt() and 255
   }
 }
 
 /** The OCR crop is greyscale. Keep a separate compact chroma-aware grid for chat boundaries. */
-internal fun Image.chatGrid(): expo.modules.ps5translator.core.BubbleReader {
-  val bounds = cropRect
+internal fun Image.chatGrid(screen: FrameRect? = null): expo.modules.ps5translator.core.BubbleReader {
+  val bounds = android.graphics.Rect(cropRect)
+  if (screen != null) {
+    val crop = screen.pixelCrop(bounds.width(), bounds.height())
+    val x = bounds.left + crop.left
+    val y = bounds.top + crop.top
+    bounds.set(x, y, x+crop.width, y+crop.height)
+  }
   val step = maxOf(1, (bounds.width()+799)/800)
   val w = bounds.width()/step
   val h = bounds.height()/step
@@ -155,5 +163,5 @@ internal fun Image.chatGrid(): expo.modules.ps5translator.core.BubbleReader {
     val b = ((light+516*u+128) shr 8).coerceIn(0,255)
     (r shl 16) or (g shl 8) or b
   }
-  return expo.modules.ps5translator.core.BubbleReader(w,h) { x,y -> colors[y*w+x] }
+  return expo.modules.ps5translator.core.BubbleReader(w,h, handsetCrop = screen != null) { x,y -> colors[y*w+x] }
 }
