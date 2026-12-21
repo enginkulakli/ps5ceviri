@@ -34,11 +34,7 @@ internal class TranslationArchive private constructor(context: Context) : SQLite
   val writes = Executors.newSingleThreadExecutor()
   val revision = AtomicLong()
 
-  private val gta = GtaArchive(app)
-  init {
-    setWriteAheadLoggingEnabled(true)
-    lookups.execute { gta.prepare() }
-  }
+  init { setWriteAheadLoggingEnabled(true) }
 
   override fun onConfigure(db: SQLiteDatabase) { db.setForeignKeyConstraintsEnabled(true) }
 
@@ -62,7 +58,6 @@ internal class TranslationArchive private constructor(context: Context) : SQLite
   }
 
   fun lookup(key: ArchiveKey, policy: ArchivePolicy): String? {
-    runCatching { gta.find(key.source) }.getOrNull()?.let { return it }
     val games = if (policy.general && key.gameId != GENERAL_GAME) listOf(key.gameId, GENERAL_GAME) else listOf(key.gameId)
     for (game in games) {
       val filters = if (policy.shareEngines) "" else " AND (engine=? OR engine='package')"

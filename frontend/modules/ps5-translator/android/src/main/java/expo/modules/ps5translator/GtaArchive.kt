@@ -11,11 +11,20 @@ import java.security.MessageDigest
 import java.util.zip.GZIPInputStream
 
 /** Read only from the archive worker. Never decompress on the OCR or UI thread. */
-internal class GtaArchive(private val app: Context) {
+internal class GtaArchive private constructor(private val app: Context) {
+  companion object {
+    private var instance: GtaArchive? = null
+    @Synchronized fun get(app: Context, worker: java.util.concurrent.Executor): GtaArchive =
+      instance ?: GtaArchive(app).also {
+        worker.execute(it::prepare)
+        instance = it
+      }
+  }
+
   private val digest = "c22f277c431a18eb349c5c31583d4f2a1ab8ca9d21cc230f474ef83ed4f0bef2"
   private var db: SQLiteDatabase? = null
 
-  fun prepare() {
+  private fun prepare() {
     val file = File(app.noBackupFilesDir, "gta-$digest.sqlite")
     runCatching {
       if (!file.exists()) {

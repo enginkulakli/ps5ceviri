@@ -58,6 +58,11 @@ internal class RemoteSubtitlePipeline(
   private val ocrWorker = Executors.newSingleThreadExecutor { work -> Thread(work, "remote-play-ocr") }
   private val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
   private val archive = TranslationArchive.get(context)
+  private val gtaArchive = GtaArchive.get(context.applicationContext, archive.lookups)
+
+  private fun lookupDialogue(key: ArchiveKey, policy: ArchivePolicy): String? =
+    runCatching { gtaArchive.find(key.source) }.getOrNull() ?: archive.lookup(key, policy)
+
   private var archiveRevision = archive.revision.get()
   private var provider = options.engine.provider(context, options.cloudLimits)
   private var glossary = GameGlossary(options.glossary)
@@ -764,7 +769,7 @@ internal class RemoteSubtitlePipeline(
       archive.lookups.execute {
         if (attempt.cancelled) return@execute
         val lookupStarted = System.nanoTime()
-        val result = runCatching { archive.lookup(key, policy) }
+        val result = runCatching { lookupDialogue(key, policy) }
         TranslationMetrics.record("sqlite", lookupStarted)
         handler.post {
           handler.removeCallbacks(deadline)
@@ -878,7 +883,7 @@ internal class RemoteSubtitlePipeline(
       archive.lookups.execute {
         if (attempt.cancelled) return@execute
         val lookupStarted = System.nanoTime()
-        val result = runCatching { archive.lookup(key, policy) }
+        val result = runCatching { lookupDialogue(key, policy) }
         TranslationMetrics.record("sqlite", lookupStarted)
         handler.post {
           handler.removeCallbacks(deadline)
