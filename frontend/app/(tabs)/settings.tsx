@@ -62,18 +62,6 @@ export default function SettingsScreen() {
 
   const left = (
     <View style={wide ? { flex: 1 } : undefined}>
-      <SectionTitle title="Çeviri modu" />
-      <Card>
-        <View style={styles.row}>
-          <Chip testID="translation-mode-subtitle" label="Altyazı Çeviri" selected={s.mode === "subtitle"} onPress={() => update({ mode: "subtitle" })} />
-          <Chip testID="translation-mode-fullscreen" label="Tam Ekran Çeviri" selected={s.mode === "fullscreen"} onPress={() => update({ mode: "fullscreen" })} />
-          <Chip testID="translation-mode-phone" label="Telefon Çeviri" selected={s.mode === "phone"} onPress={() => update({ mode: "phone" })} />
-        </View>
-        <Text style={styles.meta}>{s.mode === "subtitle" ? "Seçili altyazı alanı taranır." :
-          s.mode === "phone" ? "Sabit mesajlar ekranda kalır. Görüntü değişince ilgili alanlar okunur." :
-          "Tam kare düzenli olarak taranır."}</Text>
-      </Card>
-
       <SectionTitle title="Çeviri Sistemi" />
       <Card>
         {SYSTEMS.map(({ id, label, detail }) => (

@@ -15,6 +15,7 @@ import expo.modules.ps5translator.core.FrameRect
 import expo.modules.ps5translator.core.GtaPhoneDetector
 import expo.modules.ps5translator.core.GtaPhoneGate
 import expo.modules.ps5translator.core.GameGlossary
+import expo.modules.ps5translator.core.GameDialogue
 import expo.modules.ps5translator.core.OverlayBox
 import expo.modules.ps5translator.core.OverlayMessage
 import expo.modules.ps5translator.core.OverlayLuma
@@ -108,6 +109,10 @@ internal class RemoteSubtitlePipeline(
     )
     return (if (options.engine == EngineId.OFFLINE) "v420-" else "v3-") + bytes.joinToString("") { "%02x".format(it) }.take(24)
   }
+
+  private fun archiveVersion(source: String): String =
+    if (options.engine == EngineId.OFFLINE && GameDialogue.needsFreshOfflineEntry(source))
+      "25-$glossaryVersion" else glossaryVersion
 
   fun prepare() {
     if (closed || modelReady || preparing) return
@@ -494,6 +499,14 @@ internal class RemoteSubtitlePipeline(
     return SubtitleRead(if (smartMode && glossary.split(source).none { it.protected }) dialogue.read(source, now) else source, reliable)
   }
 
+  private fun rememberRows(boxes: List<OverlayBox>, source: (Long) -> String?) {
+    val fresh = boxes.mapNotNull { box ->
+      if (previousOverlay.any { it.id == box.id && it.text == box.text }) null
+      else source(box.id)?.let { it to box.text }
+    }
+    if (fresh.isNotEmpty()) RecentTranslations.record(context.noBackupFilesDir, fresh)
+  }
+
   private fun reconcile() {
     handler.removeCallbacks(tick)
     if (closed) return
@@ -541,6 +554,7 @@ internal class RemoteSubtitlePipeline(
         live.minOf { it.ttlMs } + now > tvOverlayExpires)) {
         val sentAt = System.nanoTime()
         val clients = ServerController.core.sendOverlay(OverlayMessage(videoWidth, videoHeight, boxes))
+        if (changed) rememberRows(boxes) { id -> active.firstOrNull { it.id == id }?.text }
         if (ScreenOcrDiagnostics.enabled) ScreenOcrDiagnostics.published(boxes, clients)
         TranslationMetrics.record("websocket", sentAt)
         if (clients > 0 && boxes.isNotEmpty()) {
@@ -609,13 +623,13 @@ internal class RemoteSubtitlePipeline(
     val visible = smartPhone.visible()
     requestTranslationsSmart(smartPhone.translationRequests(), now)
     val inputs = visible.mapNotNull { item ->
-      item.translated?.let { OverlayBox(item.id, it, gta.project(item.rect), 0, item.bubble) }
+      item.translated?.let { OverlayBox(item.id, it, gta.sideAnchor(item.rect), 0, item.bubble) }
     }
     val changed = inputs != lastLayoutInputs
     if (changed) {
       lastLayoutInputs = inputs
       val chatIds = visible.filter { it.bubble != null }.mapTo(hashSetOf()) { it.id }
-      lastLayout = phoneLayout.arrangeAnchored(inputs, chatIds)
+      lastLayout = if (gta.screen != null) inputs.sortedBy { it.id } else phoneLayout.arrangeAnchored(inputs, chatIds)
     }
     if (changed || (lastLayout.isNotEmpty() && now >= tvOverlayExpires)) {
       val started = System.nanoTime()
@@ -623,6 +637,7 @@ internal class RemoteSubtitlePipeline(
       val clients = ServerController.core.sendOverlay(OverlayMessage(videoWidth, videoHeight, boxes, phone = true))
       TranslationMetrics.record("websocket", started)
       if (changed) {
+        rememberRows(boxes) { id -> visible.firstOrNull { it.id == id }?.source }
         if (clients > 0) visible.filter { item ->
           item.translated != null && previousOverlay.none { it.id == item.id && it.text == item.translated }
         }.forEach { item -> detectedAt[memoryText(item.source)]?.let { TranslationMetrics.record("phoneToWebSocket", it) } }
@@ -657,6 +672,7 @@ internal class RemoteSubtitlePipeline(
         live.minOf { it.ttlMs } + now > tvOverlayExpires)) {
       val sentAt = System.nanoTime()
       val clients = ServerController.core.sendOverlay(OverlayMessage(videoWidth, videoHeight, boxes))
+      if (changed) rememberRows(boxes) { id -> active.firstOrNull { it.id == id }?.text }
       if (ScreenOcrDiagnostics.enabled) ScreenOcrDiagnostics.published(boxes, clients)
       TranslationMetrics.record("websocket", sentAt)
       if (clients > 0 && boxes.isNotEmpty()) {
@@ -713,7 +729,7 @@ internal class RemoteSubtitlePipeline(
     }
     for ((source, dedupKey) in pending.take(inFlight.room)) {
       val normalizedForArchive = memoryText(source)
-      val key = ArchiveKey(options.archive.gameId, source, normalizedForArchive, options.engine.key, glossaryVersion)
+      val key = ArchiveKey(options.archive.gameId, source, normalizedForArchive, options.engine.key, archiveVersion(source))
       val policy = options.archive
       val epoch = translationEpoch
       val attempt = inFlight.start(dedupKey)
@@ -794,6 +810,7 @@ internal class RemoteSubtitlePipeline(
   }
 
   private fun publishCaption(shown: SubtitleCaption, now: Long) {
+    if (shown.sentAt == 0L) RecentTranslations.record(context.noBackupFilesDir, listOf(shown.source to shown.text))
     val server = ServerController.core
     val remaining = (shown.until - now).coerceAtLeast(1)
     val started = System.nanoTime()
@@ -827,7 +844,7 @@ internal class RemoteSubtitlePipeline(
       inFlight.releaseObsolete(sources.mapTo(HashSet()) { it.second }, minOf(2, pending.size))
     }
     for ((source, normalized) in pending.take(inFlight.room)) {
-      val key = ArchiveKey(options.archive.gameId, source, normalized, options.engine.key, glossaryVersion)
+      val key = ArchiveKey(options.archive.gameId, source, normalized, options.engine.key, archiveVersion(source))
       val policy = options.archive
       val epoch = translationEpoch
       val attempt = inFlight.start(normalized)

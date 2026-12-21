@@ -1,7 +1,7 @@
 name: Offline dialogue comparison
 on:
   push:
-    branches: [feature/v4.2.0-dialogue-bubbles]
+    branches: [feature/v4.2.0-dialogue-bubbles, feature/gta-auto-phone]
     paths: ['tests/dialogue/**', '**/GameDialogue.kt', '.github/workflows/dialogue.yml']
 permissions:
   contents: read

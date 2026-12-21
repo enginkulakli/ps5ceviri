@@ -248,6 +248,13 @@ internal class GtaPhoneGate {
       phone.w * local.w, phone.h * local.h)
   }
 
+  // Tizen 3.3.2 infers the side column from the horizontal extent of the rows.
+  // Keep that extent independent of bubble width and preserve the original row height.
+  fun sideAnchor(local: FrameRect): FrameRect {
+    val phone = screen ?: return local
+    return project(local).copy(x = phone.x, w = phone.w)
+  }
+
   fun reset() {
     screen = null
     candidate = null

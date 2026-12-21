@@ -7,7 +7,7 @@ import { storage } from "@/src/utils/storage";
 
 export type Console = ConsoleRecord;
 
-export type TranslationMode = "subtitle" | "fullscreen" | "phone";
+export type TranslationMode = "subtitle" | "fullscreen";
 export type TranslationSystem = "classic" | "smart";
 export type TranslationEngine = "offline" | "google_cloud" | "ai";
 export type GlossaryEntry = { source: string; target: string };
@@ -102,7 +102,8 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
                 ? [{ source: term.source, target: term.target }] : [];
             }).slice(0, 80) : [];
           const engine = saved.engine === "google_cloud" || saved.engine === "ai" ? saved.engine : "offline";
-          const mode = saved.mode === "fullscreen" || saved.mode === "phone" ? saved.mode : "subtitle";
+          // The old manual phone preference now uses automatic detection over subtitles.
+          const mode: TranslationMode = saved.mode === "fullscreen" ? "fullscreen" : "subtitle";
           const translationSystem: TranslationSystem = saved.translationSystem === "smart" ? "smart" : "classic";
           setSettings({ ...DEFAULT_SETTINGS, ...saved, engine, mode, translationSystem, glossary, clearDelayMs: migratedDelay });
         } catch {}

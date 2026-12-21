@@ -5,8 +5,9 @@
 set -euo pipefail
 apk=$1
 pkg=com.emergent.psaltyazicevirmen.g218pl
-adb root
+for try in 1 2 3; do adb root && break; sleep 3; done
 adb wait-for-device
+test "$(adb shell id -u | tr -d '\r')" = 0
 adb install -r "$apk"
 base=$(adb shell pm path "$pkg" | tr -d '\r' | sed -n 's/^package:\(.*\)\/base.apk$/\1/p')
 [[ "$base" == /data/app/* ]]

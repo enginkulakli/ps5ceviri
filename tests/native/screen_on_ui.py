@@ -84,8 +84,9 @@ def run():
     print(version, "visible without scrolling, enabled and disabled preferences survived relaunch")
 
 
-try:
-    run()
-except Exception:
-    print(adb("logcat", "-d", "-t", "60", "AndroidRuntime:E", "ReactNativeJS:E", "*:S")[-2500:])
-    raise
+if __name__ == "__main__":
+    try:
+        run()
+    except Exception:
+        print(adb("logcat", "-d", "-t", "60", "AndroidRuntime:E", "ReactNativeJS:E", "*:S")[-2500:])
+        raise

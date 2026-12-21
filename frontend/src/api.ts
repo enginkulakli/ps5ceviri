@@ -1,4 +1,7 @@
-const BASE = `${process.env.EXPO_PUBLIC_BACKEND_URL}/api`;
+import { hasNative, nativeModule } from "@/src/native/bridge";
+
+const host = process.env.EXPO_PUBLIC_BACKEND_URL?.trim().replace(/\/+$/, "");
+const BASE = host && /^https?:\/\/[^/\s]+/i.test(host) ? `${host}/api` : null;
 
 export type TranslateResult = {
   source_text: string;
@@ -15,9 +18,9 @@ export type HistoryItem = {
   translated_text: string;
   source_lang: string;
   target_lang: string;
-  cached: boolean;
-  latency_ms: number;
-  created_at: string;
+  cached?: boolean;
+  latency_ms?: number;
+  created_at: string | number;
 };
 
 async function handle<T>(res: Response): Promise<T> {
@@ -41,6 +44,7 @@ export async function translateOnline(
   quality: "fast" | "best",
   signal?: AbortSignal,
 ): Promise<TranslateResult> {
+  if (!BASE) throw new Error("Çeviri sunucusu yapılandırılmamış.");
   const res = await fetch(`${BASE}/translate`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -51,9 +55,13 @@ export async function translateOnline(
 }
 
 export async function fetchHistory(): Promise<HistoryItem[]> {
+  if (hasNative("readRecentTranslations")) return JSON.parse(await nativeModule!.readRecentTranslations());
+  if (!BASE) return [];
   return handle(await fetch(`${BASE}/history?limit=50`));
 }
 
 export async function clearHistory(): Promise<{ deleted: number }> {
+  if (hasNative("clearRecentTranslations")) return { deleted: await nativeModule!.clearRecentTranslations() };
+  if (!BASE) return { deleted: 0 };
   return handle(await fetch(`${BASE}/history`, { method: "DELETE" }));
 }

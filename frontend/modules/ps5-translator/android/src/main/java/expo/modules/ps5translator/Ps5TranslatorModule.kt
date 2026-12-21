@@ -205,6 +205,17 @@ class Ps5TranslatorModule : Module() {
       context.packageManager.getPackageInfo(context.packageName, 0).versionName
     }
 
+    AsyncFunction("getInstalledVersionLabel") {
+      @Suppress("DEPRECATION")
+      val info = context.packageManager.getPackageInfo(context.packageName, 0)
+      @Suppress("DEPRECATION")
+      val code = if (android.os.Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
+      "v${info.versionName} ($code)"
+    }
+
+    AsyncFunction("readRecentTranslations") { RecentTranslations.read(context.noBackupFilesDir) }
+    AsyncFunction("clearRecentTranslations") { RecentTranslations.clear(context.noBackupFilesDir) }
+
     AsyncFunction("isConsoleRegistered") { host: String ->
       val keys = runCatching { ConsoleCredentials.read(context, host.trim()) }.getOrNull()
       keys?.fill(0)
@@ -343,7 +354,9 @@ class Ps5TranslatorModule : Module() {
       val translator = Translation.getClient(TranslatorOptions.Builder().setSourceLanguage(from).setTargetLanguage(to).build())
       try {
         Tasks.await(translator.downloadModelIfNeeded(DownloadConditions.Builder().build()), 180, TimeUnit.SECONDS)
-        Tasks.await(translator.translate(text), 12, TimeUnit.SECONDS)
+        Tasks.await(translator.translate(text), 12, TimeUnit.SECONDS).also { result ->
+          RecentTranslations.record(context.noBackupFilesDir, listOf(text to result), source, target)
+        }
       } finally { translator.close() }
     }
 
@@ -358,6 +371,7 @@ class Ps5TranslatorModule : Module() {
         putString("pairingReference", state.pairingReference)
         putString("consoleIdentity", state.consoleIdentity)
         putString("confirmedHost", state.confirmedHost)
+        putDouble("historyRevision", RecentTranslations.revision.get().toDouble())
         putDouble("revision", state.revision.toDouble())
         putString("console", state.console)
         putString("session", state.session)

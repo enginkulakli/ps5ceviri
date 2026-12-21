@@ -18,6 +18,20 @@ fun main() {
   check(window.read("I'm out!",2500) == "I'm out of fuel!")
   window.read("Any ammo?",3100)
   check(window.read("I'm out!",10101) == "I'm out!")
+  check(GameDialogue.polish("Floor it!", "Zemin!") == "Gazı kökle!")
+  check(GameDialogue.polish("Don't floor it!", "Yapma!") == "Yapma!")
+  check(GameDialogue.polish("We're in deep shit.", "X") == "Fena sıçtık.")
+  check(GameDialogue.polish("No shit, Sherlock!", "X") == "Vay be Sherlock, nasıl da bildin!")
+  check(GameDialogue.needsFreshOfflineEntry("Franklin: Lose the cops!"))
+  check(!GameDialogue.needsFreshOfflineEntry("Follow me."))
+  val parts = GameDialogue.parts("Franklin: Lose the cops!", GameGlossary(emptyList()))
+  check(parts.first().protected && parts.first().text == "Franklin: ")
+  check(GameDialogue.polish(parts.last().text, "X") == "Polisleri atlat!")
+  window.read("Got any cash?",11000)
+  check(window.read("l'm out!",12000) == "I'm out of cash!")
+  window.read("Money or bullets?",12500)
+  check(window.read("I'm out!",13000) == "I'm out!")
+  println("Dialogue checks passed: names, slang, idioms, negation, money, ammo, fuel, mixed and expired context")
   val w = 600
   val h = 400
   val pixels = IntArray(w*h) { 0xffffff }

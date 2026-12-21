@@ -3,6 +3,7 @@ import type { ConsolePairing, DiscoveredConsole } from "@/src/native/consoleReco
 
 export type RemotePlayStatus = {
   revision: number;
+  historyRevision?: number;
   active: boolean;
   confirmedHost: string | null;
   host: string | null;
@@ -88,6 +89,9 @@ export interface Ps5TranslatorNativeModule {
   registerConsole(host: string, psnAccountIdBase64: string, pin: string): Promise<ConsolePairing>;
   getConsolePairing(reference: string): Promise<ConsolePairing>;
   getInstalledVersionName(): Promise<string | null>;
+  getInstalledVersionLabel(): Promise<string>;
+  readRecentTranslations(): Promise<string>;
+  clearRecentTranslations(): Promise<number>;
   isConsoleRegistered(host: string): Promise<boolean>;
   forgetConsole(reference: string): Promise<void>;
   startSession(host: string, options: { settingsJson: string; keepWifiAwake: boolean; manualAddress?: boolean; pairingReference?: string }): Promise<void>;

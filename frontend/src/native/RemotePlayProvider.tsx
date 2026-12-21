@@ -22,7 +22,8 @@ export function RemotePlayProvider({ children }: { children: ReactNode }) {
   const [status, replaceStatus] = useState<RemotePlayStatus | null>(null);
   const setStatus = useCallback((next: RemotePlayStatus) => {
     replaceStatus(prev => !prev || next.revision > prev.revision ||
-      (next.revision === prev.revision && next.overlayClients !== prev.overlayClients) ? next : prev);
+      (next.revision === prev.revision && (next.overlayClients !== prev.overlayClients ||
+        (next.historyRevision ?? 0) > (prev.historyRevision ?? 0))) ? next : prev);
   }, []);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);

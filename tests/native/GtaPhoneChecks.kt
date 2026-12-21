@@ -34,6 +34,7 @@ private fun fixture(x0: Int = 105, y0: Int = 26, w: Int = 46, h: Int = 92,
 
 fun main() {
   val hit = checkNotNull(fixture())
+  checkAutomaticChat(hit)
   check(hit.score == 4) { hit }
   check(fixture(status=false, bubbles=false)!!.score == 2)
   check(fixture(frame=false, bubbles=false)!!.score == 2)
@@ -124,4 +125,57 @@ fun main() {
   repeat(3) { gate.observe(null,1650+it*33L) }
   check(gate.screen==null && gate.project(local)==local)
   println("GTA: 16 signal combinations, consecutive frames, interruptions, movement, independent translation and exit passed")
+}
+
+// Run a minute of decoder timestamps through the production gate, tracker,
+// cache and wire encoder. The OCR rows and the translation results are fixtures.
+private fun checkAutomaticChat(hit: GtaPhoneDetector.Hit) {
+  val gate = GtaPhoneGate()
+  val tracker = SmartPhoneTracker(stableChat = true)
+  val cache = SmartTranslationCache()
+  val ctx = TranslationCacheContext()
+  val source = listOf("Bring the key.", "Meet me at the bridge.", "Floor it!", "Watch your back.", "Where are you?")
+  val target = listOf("Anahtarı getir.", "Köprüde buluşalım.", "Gazı kökle!", "Arkayı kolla.", "Neredesin?")
+  var requests = 0
+  var layouts = 0
+  var previous = emptyList<OverlayBox>()
+  var probes = 0
+  fun boxes() = tracker.visible().map {
+    OverlayBox(it.id, checkNotNull(it.translated), gate.sideAnchor(it.rect), PhoneScreen.LEASE_MS, it.bubble)
+  }
+  for (frame in 0..1800) {
+    val now = frame*1000L/30
+    if (gate.due(now)) {
+      probes++
+      gate.observe(hit.copy(screen=hit.screen.copy(x=hit.screen.x+(frame%2)*.003)), now)
+    }
+    if (frame < 2) { check(gate.screen == null); continue }
+    check(gate.screen != null)
+    if ((frame-2)%15 != 0) continue
+    val rows = source.mapIndexed { i,text ->
+      val incoming = i%2==0
+      DetectedText(text, FrameRect(if (incoming) .06 else .48, .14+i*.158, if (incoming) .73 else .45, .10),
+        Bubble(if(incoming) 0xdde1e8 else 0x0862cf, if(incoming) Lane.LEFT else Lane.RIGHT))
+    }
+    tracker.observe(null,rows,now,{ cache.lookup(ctx,it) })
+    for ((line,_) in tracker.translationRequests()) {
+      requests++
+      cache.put(ctx,line,target[source.indexOf(line)])
+    }
+    tracker.applyCachedTranslations { cache.lookup(ctx,it) }
+    val next = boxes()
+    if (previous != next) layouts++
+    check(next.size == 5 && requests == 5 && layouts == 1)
+    previous = next
+  }
+  check(probes in 350..410)
+  fun encode() = OverlayMessage(1280,720,boxes(),phone=true).encode()
+  val first = encode()
+  val left = hit.copy(screen=hit.screen.copy(x=.08))
+  repeat(3) { gate.observe(left, 60200+it*33L) }
+  check(gate.screen == left.screen && tracker.translationRequests().isEmpty())
+  val moved = encode()
+  check(first != moved && boxes().all { it.rect.x == .08 && it.rect.w == left.screen.w })
+  System.getenv("GTA_FIXTURE")?.let { java.io.File(it).writeText("[$first,$moved]") }
+  println("GTA 60s simulation: 1801 frames, $probes probes, 5 initial requests, zero repeats, one initial layout, move reused all 5")
 }

@@ -2,6 +2,7 @@ import { Ionicons } from "@react-native-vector-icons/ionicons";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { requireOptionalNativeModule } from "expo";
+import { hasNative, nativeModule } from "@/src/native/bridge";
 import { useSettings } from "@/src/settings";
 import { ActivityIndicator, Alert, RefreshControl, Text, useWindowDimensions, View } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
@@ -9,7 +10,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { clearHistory, fetchHistory } from "@/src/api";
 import { ScreenHeader } from "@/src/components/ScreenHeader";
-import { Button, Card, Field, Notice, SectionTitle, StatusBadge } from "@/src/components/ui";
+import { Button, Card, Chip, Field, Notice, SectionTitle, StatusBadge } from "@/src/components/ui";
 import { fonts, radius, space } from "@/src/fonts";
 import { usesNativeTabs } from "@/src/navigation";
 import { useRemotePlay } from "@/src/native/RemotePlayProvider";
@@ -18,7 +19,16 @@ import { makeStyles, useTheme } from "@/src/theme";
 
 export default function TranslateScreen() {
   const styles = useStyles();
-  const { settings } = useSettings();
+  const { settings, ready, update } = useSettings();
+  const [version, setVersion] = useState("");
+  useEffect(() => {
+    if (!hasNative("getInstalledVersionLabel")) return;
+    let mounted = true;
+    void nativeModule!.getInstalledVersionLabel().then(label => {
+      if (mounted) setVersion(label);
+    }).catch(() => {});
+    return () => { mounted = false; };
+  }, []);
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const bottomChrome = usesNativeTabs ? insets.bottom : 0;
@@ -58,11 +68,30 @@ export default function TranslateScreen() {
   const history = useQuery({ queryKey: ["history"], queryFn: fetchHistory });
   const clearMut = useMutation({ mutationFn: clearHistory, onSuccess: () => qc.invalidateQueries({ queryKey: ["history"] }) });
 
+  useEffect(() => {
+    if (live?.historyRevision) void qc.invalidateQueries({ queryKey: ["history"] });
+  }, [qc, live?.historyRevision]);
+
   const badge =
     state.engineState === "translating" ? "busy" : state.engineState === "error" ? "error" : state.engineState === "ok" ? "ready" : "idle";
 
   const current = (
     <View style={wide ? { flex: 1 } : undefined}>
+      <View style={[styles.rowBetween, { marginTop: space.lg, marginBottom: space.sm }]}>
+        <Text style={styles.sectionTitle}>Çeviri modu</Text>
+        <Text testID="translation-version" style={styles.version}>{version}</Text>
+      </View>
+      <Card>
+        {ready ? <View style={[styles.btnRow, { flexWrap: "wrap" }]}>
+          <Chip testID="translation-mode-subtitle" label="Altyazı" selected={settings.mode === "subtitle"} onPress={() => update({ mode: "subtitle" })} />
+          <Chip testID="translation-mode-fullscreen" label="Tam Ekran" selected={settings.mode === "fullscreen"} onPress={() => update({ mode: "fullscreen" })} />
+        </View> : <ActivityIndicator color={colors.brandPrimary} />}
+        <Text style={styles.meta} testID="translation-mode-detail">
+          {settings.mode === "fullscreen" ? "Tam ekran taranır." : "Seçili altyazı alanı taranır."}
+          {" GTA telefonu her iki modda da otomatik algılanır."}
+        </Text>
+      </Card>
+
       <SectionTitle title="Canlı altyazı" />
       <Card testID="current-subtitle-card">
         <View style={styles.rowBetween}>
@@ -177,6 +206,7 @@ export default function TranslateScreen() {
         <Text style={styles.sectionTitle}>Son altyazılar</Text>
         <Button testID="clear-history-button" label="Geçmişi temizle" variant="danger" icon="trash-outline" onPress={() => clearMut.mutate()} loading={clearMut.isPending} style={{ minHeight: 44 }} />
       </View>
+      {clearMut.isError ? <Notice kind="error" text="Geçmiş temizlenemedi." /> : null}
       {history.isLoading ? (
         <ActivityIndicator color={colors.brandPrimary} />
       ) : history.isError ? (
@@ -193,7 +223,7 @@ export default function TranslateScreen() {
               <Text style={styles.histEn}>{h.source_text}</Text>
               <Text style={styles.histTr}>{h.translated_text}</Text>
               <Text style={styles.meta}>
-                {new Date(h.created_at).toLocaleTimeString("tr-TR")} · {h.latency_ms} ms{h.cached ? " · önbellek" : ""}
+                {new Date(h.created_at).toLocaleTimeString("tr-TR")}{h.latency_ms != null ? ` · ${h.latency_ms} ms` : ""}{h.cached ? " · önbellek" : ""}
               </Text>
             </View>
           ))}
@@ -235,6 +265,7 @@ const useStyles = makeStyles((c) => ({
   en: { fontFamily: fonts.text, fontSize: 16, lineHeight: 23, color: c.onSurfaceSecondary },
   tr: { fontFamily: fonts.textSemi, fontSize: 24, lineHeight: 32, color: c.onSurface },
   divider: { height: 1, backgroundColor: c.divider },
+  version: { fontFamily: fonts.textSemi, fontSize: 15, color: c.brandPrimary },
   meta: { fontFamily: fonts.text, fontSize: 12, color: c.muted },
   mono: { fontFamily: "SpaceMono", fontSize: 13, color: c.info },
   btnRow: { flexDirection: "row", gap: space.sm },

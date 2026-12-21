@@ -33,6 +33,31 @@ internal object GameDialogue {
     "don't push your luck" to "Şansını zorlama", "you owe me one" to "Bana bir iyilik borçlusun"
   )
 
+  // Only these whole lines need fresh offline archive entries after build 24.
+  private val street = mapOf(
+    "you gotta be kidding me" to "Dalga geçiyor olmalısın",
+    "you're pulling my leg" to "Benimle kafa buluyorsun",
+    "are you messing with me" to "Benimle kafa mı buluyorsun",
+    "you've gotta be shitting me" to "Hadi lan, dalga mı geçiyorsun",
+    "get your ass over here" to "Kıçını kaldır da buraya gel",
+    "what the fuck is going on" to "Ne bok dönüyor burada",
+    "we're in deep shit" to "Fena sıçtık",
+    "no shit, sherlock" to "Vay be Sherlock, nasıl da bildin",
+    "keep a low profile" to "Göze batma",
+    "lose the cops" to "Polisleri atlat",
+    "the cops are on our tail" to "Polisler peşimizde",
+    "floor it" to "Gazı kökle",
+    "step on it" to "Bas gaza",
+    "shake them off" to "Peşindekileri atlat",
+    "get to the getaway car" to "Kaçış arabasına git",
+    "i'm out of cash" to "Param bitti"
+  )
+
+  fun needsFreshOfflineEntry(raw: String): Boolean {
+    val body = speaker.matchEntire(raw)?.groupValues?.get(2) ?: raw
+    return repair(body).trimEnd('.', '!', '?', '…').lowercase() in street
+  }
+
   fun repair(raw: String) = errors.replace(cleanOcr(raw)) { match ->
     val word = match.value
     when {
@@ -55,7 +80,8 @@ internal object GameDialogue {
   fun polish(source: String, output: String): String {
     if (output.isBlank()) return output
     val key = source.trimEnd('.', '!', '?', '…')
-    val tr = lines[key.lowercase()] ?: return output
+    val normalized = key.lowercase()
+    val tr = street[normalized] ?: lines[normalized] ?: return output
     return tr + source.drop(key.length)
   }
 }
@@ -68,17 +94,24 @@ internal class DialogueWindow {
   private var resolved = ""
   private val ammo = Regex("""\b(ammo|bullets|magazines)\b""")
   private val fuel = Regex("""\b(fuel|gasoline|petrol)\b""")
+  private val cash = Regex("""\b(cash|money|dollars)\b""")
   fun read(raw: String, now: Long): String {
     if (raw == last && now - atLine <= 2000L) { atLine = now; return resolved }
     last = raw
     atLine = now
-    val body = raw.trimEnd('.', '!', '?')
+    val body = GameDialogue.repair(raw).trimEnd('.', '!', '?')
     val text = body.lowercase()
     resolved = if (text == "i'm out" && cue.isNotEmpty() && now - at in 0..7000)
-      "I'm out of " + cue + raw.drop(body.length) else raw
+      "I'm out of " + cue + raw.takeLastWhile { it in ".!?" } else raw
     val a = ammo.containsMatchIn(text)
     val f = fuel.containsMatchIn(text)
-    cue = when { a && !f -> "ammo"; f && !a -> "fuel"; else -> "" }
+    val c = cash.containsMatchIn(text)
+    cue = when {
+      a && !f && !c -> "ammo"
+      f && !a && !c -> "fuel"
+      c && !a && !f -> "cash"
+      else -> ""
+    }
     at = now
     return resolved
   }

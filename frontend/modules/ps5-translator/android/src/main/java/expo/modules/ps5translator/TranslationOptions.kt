@@ -40,7 +40,6 @@ internal data class TranslationOptions(
       val targetLang = doc.optString("targetLang", "tr").trim().lowercase().takeIf { it.matches(Regex("[a-z]{2,5}")) } ?: "tr"
       return TranslationOptions(
         when (doc.optString("mode")) {
-          "phone" -> TranslationMode.PHONE
           "fullscreen" -> TranslationMode.FULLSCREEN
           else -> TranslationMode.SUBTITLE
         },
