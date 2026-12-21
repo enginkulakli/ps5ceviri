@@ -152,6 +152,7 @@ jobs:
           unzip -q "$baseline.zip" -d "$baseline"
           old=$(find "$baseline" -type f -name '*.apk' -print -quit)
           apk=frontend/android/app/build/outputs/apk/release/app-release.apk
+          python3 tools/gta/verify.py "$apk"
           tools="$ANDROID_HOME/build-tools/37.0.0"
           for file in "$old" "$apk"; do
             unzip -tq "$file" > /dev/null
@@ -168,7 +169,7 @@ jobs:
           old, new = sys.argv[1:]
           a, b = metadata(old), metadata(new)
           assert (a["versionName"], a["versionCode"]) == ("4.3.0", "24"), a
-          assert (b["versionName"], b["versionCode"]) == ("4.3.0", "25"), b
+          assert (b["versionName"], b["versionCode"]) == ("4.3.0", "26"), b
           assert a["name"] == b["name"] == "com.emergent.psaltyazicevirmen.g218pl", "Package changed"
           with zipfile.ZipFile(new) as apk:
               assert {p.split("/")[1] for p in apk.namelist() if p.startswith("lib/") and p.endswith(".so")} == {"arm64-v8a"}

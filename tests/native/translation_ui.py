@@ -26,10 +26,10 @@ def translate():
     tap(find(tree, "tab-translate", "Çeviri"))
     for _ in range(8):
         tree = nodes()
-        if locate(tree, "v4.3.0 (25)") is not None:
+        if locate(tree, "v4.3.0 (26)") is not None:
             break
         time.sleep(1)
-    find(tree, "v4.3.0 (25)")
+    find(tree, "v4.3.0 (26)")
     find(tree, "translation-mode-subtitle", "Altyazı")
     find(tree, "translation-mode-fullscreen", "Tam Ekran")
     assert locate(tree, "translation-mode-phone") is None and locate(tree, "Telefon Çeviri") is None
@@ -61,12 +61,12 @@ def run():
         find(nodes(), "Tam kare düzenli olarak taranır.")
         print("24: selected full screen before in-place upgrade")
         return
-    assert code == 25
+    assert code == 26
     tree = translate()
     mode(tree, "Tam ekran taranır.")
     find(tree, "Watch your back!")
     find(tree, "Arkayı kolla!")
-    shot("translate-25")
+    shot("translate-26")
     tap(find(tree, "translation-mode-subtitle", "Altyazı"))
     mode(nodes(), "Seçili altyazı alanı taranır.")
     tree = translate()
@@ -79,8 +79,8 @@ def run():
     mode(tree, "Tam ekran taranır.")
     find(tree, "history-empty", "Henüz çeviri yok. Oyun içi metin bekleniyor.")
     assert locate(tree, "Arkayı kolla!") is None
-    shot("translate-empty-25")
-    print("25: installed UI verified build label, both modes, migrated selection, persistence, history load and delete")
+    shot("translate-empty-26")
+    print("26: installed UI verified build label, both modes, migrated selection, persistence, history load and delete")
 
 
 try:

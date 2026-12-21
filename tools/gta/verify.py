@@ -1,0 +1,25 @@
+"""Run against the source assets or pass a built APK as the first argument."""
+import gzip,hashlib,sqlite3,sys,tempfile,zipfile
+from pathlib import Path
+root=Path('frontend/modules/ps5-translator/android/src/main/assets')
+parts=['gta/%02d.bin'%i for i in range(28)]
+if len(sys.argv)>1:
+    with zipfile.ZipFile(sys.argv[1]) as z:
+        data=b''.join(z.read('assets/'+name) for name in parts)
+        print('compressed asset bytes',sum(z.getinfo('assets/'+name).compress_size for name in parts))
+else:
+    data=b''.join((root/name).read_bytes() for name in parts)
+raw=gzip.decompress(data)
+assert hashlib.sha256(raw).hexdigest()=='c22f277c431a18eb349c5c31583d4f2a1ab8ca9d21cc230f474ef83ed4f0bef2'
+with tempfile.TemporaryDirectory() as directory:
+    p=Path(directory)/'gta.sqlite'
+    p.write_bytes(raw)
+    db=sqlite3.connect(p.as_uri()+'?mode=ro',uri=True)
+    assert db.execute('pragma integrity_check').fetchone()==('ok',)
+    assert db.execute('select count(*),sum(length(en)),sum(trim(tr)="") from lines').fetchone()==(115891,5131729,0)
+    assert db.execute('select count(*),count(distinct unit) from context').fetchone()==(138600,115891)
+    assert not db.execute('pragma foreign_key_check').fetchall()
+    for col in ('en','visual'):
+        assert 'INDEX' in db.execute(f'explain query plan select tr from lines where {col}=?',('x',)).fetchone()[-1]
+    db.close()
+print('GTA archive verified')
