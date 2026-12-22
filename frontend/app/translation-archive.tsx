@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { useFocusEffect } from "expo-router";
 import { Alert, FlatList, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -18,7 +19,16 @@ export default function TranslationArchiveScreen() {
   const { settings, update } = useSettings();
   const insets = useSafeAreaInsets();
   const available = hasNative("getArchiveOverview");
+  const { data: gta, isError: gtaError } = useQuery({
+    queryKey: ["gta-counts"],
+    enabled: hasNative("getGtaCounts"),
+    queryFn: async () => JSON.parse(await nativeModule!.getGtaCounts()) as {
+      base: number; added: number; total: number;
+    },
+    refetchInterval: 3000,
+  });
   const [games, setGames] = useState<Game[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [bytes, setBytes] = useState(0);
   const [viewGame, setViewGame] = useState(settings.gameId);
   const [newGame, setNewGame] = useState("");
@@ -36,6 +46,7 @@ export default function TranslationArchiveScreen() {
     const data = JSON.parse(await nativeModule!.getArchiveOverview()) as { games: Game[]; bytes: number };
     setGames(data.games);
     setBytes(data.bytes);
+    setLoaded(true);
   }, []);
 
   useFocusEffect(useCallback(() => {
@@ -98,9 +109,20 @@ export default function TranslationArchiveScreen() {
         keyboardShouldPersistTaps="handled"
         ListHeaderComponent={<>
           <SectionTitle title="Oyun profilleri" />
+          <Card testID="gta-counts">
+            {([["Hazır GTA arşivi", gta?.base], ["Sonradan eklenen", gta?.added],
+              ["Toplam GTA kaydı", gta?.total]] as const).map(([label, n]) =>
+              <View key={label} style={{ flexDirection: "row", justifyContent: "space-between" }}>
+                <Text style={styles.detail}>{label}</Text>
+                <Text style={styles.detail}>{gtaError || n == null ? "—" : n.toLocaleString("tr-TR")}</Text>
+              </View>
+            )}
+            {gtaError && <Notice kind="error" text="GTA arşivi okunamadı." />}
+          </Card>
+          <SectionTitle title="Kişisel çeviri arşivi" />
           <Card>
             {!available ? <Notice kind="info" text="Yerel arşiv Android APK’da kullanılabilir." /> : null}
-            <Text style={styles.detail}>{count} kayıt · {(bytes / (1024 * 1024)).toFixed(2)} MB veritabanı ve işlem günlüğü</Text>
+            <Text testID="personal-archive-count" style={styles.detail}>{loaded ? count.toLocaleString("tr-TR") : "—"} kayıt · {(bytes / (1024 * 1024)).toFixed(2)} MB veritabanı ve işlem günlüğü</Text>
             <View style={styles.buttons}>
               {games.map((game) => <Button key={game.id}
                 label={`${game.name} (${game.count})${game.id === settings.gameId ? " · Aktif" : ""}`}

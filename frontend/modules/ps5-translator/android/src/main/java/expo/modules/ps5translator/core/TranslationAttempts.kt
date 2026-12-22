@@ -4,12 +4,14 @@ package expo.modules.ps5translator.core
 internal class TranslationAttempt {
   @Volatile var cancelled = false
     private set
+  @Volatile var transportAttached = false
+    private set
   private var abort: (() -> Unit)? = null
   var canRelease = true
 
   fun attach(action: () -> Unit) {
     val alreadyCancelled = synchronized(this) {
-      if (cancelled) true else { abort = action; false }
+      if (cancelled) true else { transportAttached = true; abort = action; false }
     }
     if (alreadyCancelled) action()
   }

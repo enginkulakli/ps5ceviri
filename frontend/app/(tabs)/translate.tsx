@@ -65,6 +65,14 @@ export default function TranslateScreen() {
 
   const qc = useQueryClient();
 
+  const { data: gta, isError: gtaError } = useQuery({
+    queryKey: ["gta-session"],
+    enabled: hasNative("getGtaSession"),
+    queryFn: async () => JSON.parse(await nativeModule!.getGtaSession()) as {
+      hits: number; online: number; added: number; failures: number;
+    },
+    refetchInterval: 1000,
+  });
   const history = useQuery({ queryKey: ["history"], queryFn: fetchHistory });
   const clearMut = useMutation({ mutationFn: clearHistory, onSuccess: () => qc.invalidateQueries({ queryKey: ["history"] }) });
 
@@ -92,6 +100,18 @@ export default function TranslateScreen() {
         </Text>
       </Card>
 
+      <Card testID="gta-session">
+        <Text style={styles.label}>GTA · Son PS5 oturumu</Text>
+        <View style={styles.rowBetween}>
+          {([["GTA arşivi", gta?.hits], ["Online", gta?.online], ["Yeni kayıt", gta?.added]] as const).map(([label, value]) =>
+            <View key={label} style={{ flex: 1 }}>
+              <Text style={styles.version}>{gtaError || value == null ? "—" : value.toLocaleString("tr-TR")}</Text>
+              <Text style={styles.meta}>{label}</Text>
+            </View>
+          )}
+        </View>
+        {!!gta?.failures && <Text style={styles.meta}>{gta.failures} çeviri kaydedilemedi.</Text>}
+      </Card>
       <SectionTitle title="Canlı altyazı" />
       <Card testID="current-subtitle-card">
         <View style={styles.rowBetween}>

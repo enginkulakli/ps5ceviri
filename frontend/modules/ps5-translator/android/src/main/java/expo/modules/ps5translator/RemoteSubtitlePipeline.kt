@@ -60,8 +60,24 @@ internal class RemoteSubtitlePipeline(
   private val archive = TranslationArchive.get(context)
   private val gtaArchive = GtaArchive.get(context.applicationContext, archive.lookups)
 
-  private fun lookupDialogue(key: ArchiveKey, policy: ArchivePolicy): String? =
-    runCatching { gtaArchive.find(key.source) }.getOrNull() ?: archive.lookup(key, policy)
+  private val session = GtaArchive.beginSession()
+  private data class LocalResult(val text: String, val gta: Boolean)
+  private fun lookupDialogue(key: ArchiveKey, policy: ArchivePolicy): LocalResult? {
+    gtaArchive.find(key.source)?.let { return LocalResult(it, true) }
+    // Personal history must not mask a GTA miss in Google mode.
+    if (key.engine == "google_cloud") return null
+    return archive.lookup(key, policy)?.let { LocalResult(it, false) }
+  }
+
+  private fun learn(source: String, text: String) {
+    session.translated()
+    archive.lookups.execute {
+      runCatching { gtaArchive.save(source, text, session) }.onFailure {
+        session.failed()
+        android.util.Log.w("GtaArchive", "GTA write failed", it)
+      }
+    }
+  }
 
   private var archiveRevision = archive.revision.get()
   private var provider = options.engine.provider(context, options.cloudLimits)
@@ -739,12 +755,13 @@ internal class RemoteSubtitlePipeline(
       val epoch = translationEpoch
       val attempt = inFlight.start(dedupKey)
       var lookupSettled = false
-      fun continueWith(archived: String?) {
+      fun continueWith(archived: LocalResult?) {
         if (lookupSettled || closed || epoch != translationEpoch || !inFlight.current(dedupKey, attempt)) return
         lookupSettled = true
         if (archived != null) {
+          if (archived.gta) session.hit()
           inFlight.finish(dedupKey, attempt)
-          smartCache.put(ctx, source, archived)
+          smartCache.put(ctx, source, archived.text)
           reconcile()
           return
         }
@@ -807,8 +824,9 @@ internal class RemoteSubtitlePipeline(
       update { it.copy(translation = if (inFlight.busy) "Çevriliyor" else if (text.isNotEmpty()) engineReady()
         else if (options.engine == EngineId.GOOGLE_CLOUD) task.exception?.message?.take(180) ?: "Google Cloud çevirisi tamamlanamadı."
         else "Çeviri tamamlanamadı") }
+      if (isCloud && attempt.transportAttached && text.isNotEmpty()) learn(key.source, text)
       reconcile()
-      if (text.isNotEmpty()) archive.writes.execute {
+      if (!isCloud && text.isNotEmpty()) archive.writes.execute {
         if (archive.revision.get() == revision) runCatching { archive.store(key, text) }
       }
     }
@@ -854,12 +872,13 @@ internal class RemoteSubtitlePipeline(
       val epoch = translationEpoch
       val attempt = inFlight.start(normalized)
       var lookupSettled = false
-      fun continueWith(archived: String?) {
+      fun continueWith(archived: LocalResult?) {
         if (lookupSettled || closed || epoch != translationEpoch || !inFlight.current(normalized, attempt)) return
         lookupSettled = true
         if (archived != null) {
+          if (archived.gta) session.hit()
           inFlight.finish(normalized, attempt)
-          cache[normalized] = archived
+          cache[normalized] = archived.text
           reconcile()
           return
         }
@@ -915,8 +934,9 @@ internal class RemoteSubtitlePipeline(
       update { it.copy(translation = if (inFlight.busy) "Çevriliyor" else if (text.isNotEmpty()) engineReady()
         else if (options.engine == EngineId.GOOGLE_CLOUD) task.exception?.message?.take(180) ?: "Google Cloud çevirisi tamamlanamadı."
         else "Çeviri tamamlanamadı") }
+      if (isCloud && attempt.transportAttached && text.isNotEmpty()) learn(key.source, text)
       reconcile()
-      if (text.isNotEmpty()) archive.writes.execute {
+      if (!isCloud && text.isNotEmpty()) archive.writes.execute {
         if (archive.revision.get() == revision) runCatching { archive.store(key, text) }
       }
     }

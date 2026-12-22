@@ -289,6 +289,17 @@ class Ps5TranslatorModule : Module() {
     AsyncFunction("getScreenOcrDiagnostics") { ScreenOcrDiagnostics.snapshot() }
     AsyncFunction("isScreenOcrDiagnosticsEnabled") { ScreenOcrDiagnostics.enabled }
 
+    AsyncFunction("getGtaSession") { GtaArchive.live.snapshot() }
+    AsyncFunction("getGtaCounts") { promise: Promise ->
+      val app = context.applicationContext
+      val worker = TranslationArchive.get(app).lookups
+      val gta = GtaArchive.get(app, worker)
+      worker.execute {
+        try { promise.resolve(gta.counts()) }
+        catch (e: Exception) { promise.reject("ERR_GTA", "GTA arşivi okunamadı.", e) }
+      }
+    }
+
     AsyncFunction("getArchiveOverview") { promise: Promise ->
       val db = TranslationArchive.get(context)
       archiveTask(db, false, promise) {

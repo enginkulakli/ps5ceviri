@@ -101,6 +101,8 @@ export interface Ps5TranslatorNativeModule {
   revealCloudKey(): Promise<string | null>;
   deleteCloudKey(): Promise<void>;
   testCloudConnection(daily: number, monthly: number): Promise<string>;
+  getGtaCounts(): Promise<string>;
+  getGtaSession(): Promise<string>;
   getTranslationMetrics(): Promise<string>;
   setScreenOcrDiagnostics(enabled: boolean): Promise<void>;
   getScreenOcrDiagnostics(): Promise<string>;
