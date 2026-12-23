@@ -22,7 +22,13 @@ internal object SmartOcr {
   fun chatRows(lines: List<OcrLine>) = groupRows(lines,null,true)
   private fun groupRows(lines: List<OcrLine>, rejected: ((OcrLine,String)->Unit)?, chat: Boolean): List<DetectedText> {
     val normalized = lines.take(160).mapNotNull { line ->
-      cleanLine(line).also { if (it == null) rejected?.invoke(line, "hud_or_noise") }
+      val normalized = cleanLine(line)
+      if (normalized == null && chat && line.text.length in 2..6 &&
+          line.text.any(Char::isDigit) && line.text.any(Char::isLetter) &&
+          lines.any { it.group==line.group && it.text.length>=8 &&
+            line.rect.y-it.rect.bottom in -.004..line.rect.h*.65 &&
+            abs(line.rect.x-it.rect.x)<.02 }) line.copy(text=cleanOcr(line.text))
+      else normalized.also { if (it == null) rejected?.invoke(line, "hud_or_noise") }
     }.sortedBy { it.rect.y }
     if (rejected != null) lines.drop(160).forEach { rejected(it, "line_limit") }
     val groupSizes = normalized.groupingBy { it.group }.eachCount()

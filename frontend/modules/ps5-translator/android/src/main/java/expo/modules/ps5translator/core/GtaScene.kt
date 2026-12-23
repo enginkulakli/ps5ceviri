@@ -68,8 +68,21 @@ internal object ScreenChat {
   fun separate(frame: OcrFrame, rows: List<OcrLine>, hint: FrameRect?, previous: FrameRect?): Result? {
     val small = rows.filter { it.rect.w in .009.. .285 && it.rect.h in .006.. .065 && it.text.any(Char::isLetter) }
     if (small.isEmpty()) return null
-    val panel = hint?.takeIf { p -> small.any { inside(it.rect,p) } }
+    val rails = hint?.takeIf { p -> small.any { inside(it.rect,p) } }
       ?: locate(frame, small,previous) ?: return null
+    // Reflections can cut off one end of the rails. Recover a tightly spaced
+    // stack of text still fully inside the horizontal phone column.
+    val column = rows.filter { it.rect.x >= rails.x-.009 && it.rect.right <= rails.right+.009 &&
+      it.rect.h in .006.. .055 && it.rect.w < rails.w*.98 }.sortedBy { it.rect.y }
+    var bottom = rails.bottom
+    for (line in column) {
+      if (line.rect.bottom <= bottom) continue
+      if (line.rect.y-bottom > .048 || line.rect.bottom-rails.y > minOf(.9,rails.w*4.4)) break
+      if (column.none { it !== line && abs(it.rect.cy-line.rect.cy)<.062 &&
+        (it.group==line.group || abs(it.rect.x-line.rect.x)<.022) }) break
+      bottom = minOf(1.0,line.rect.bottom+.009)
+    }
+    val panel = if (bottom > rails.bottom) rails.copy(h=bottom-rails.y) else rails
     val chat = rows.filter { inside(it.rect,panel) }
     if (chat.isEmpty()) return null
     val local = chat.map {

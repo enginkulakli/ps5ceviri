@@ -164,8 +164,10 @@ internal class GtaStore @JvmOverloads constructor(base: File, extra: File, index
   private val learned = SQLiteDatabase.openOrCreateDatabase(extra, null)
   private val insert: android.database.sqlite.SQLiteStatement
   private val initial: Long
+  private var hasLearned: Boolean
   init {
     learned.execSQL("CREATE TABLE IF NOT EXISTS learned(en TEXT NOT NULL UNIQUE, tr TEXT NOT NULL)")
+    hasLearned = learned.compileStatement("SELECT EXISTS(SELECT 1 FROM learned)").use { it.simpleQueryForLong()!=0L }
     insert = learned.compileStatement("INSERT OR IGNORE INTO learned(en,tr) VALUES(?,?)")
     initial = db.compileStatement("SELECT COUNT(*) FROM lines").use { it.simpleQueryForLong() }
   }
@@ -205,8 +207,10 @@ internal class GtaStore @JvmOverloads constructor(base: File, extra: File, index
       !source.contains(" .") && !source.contains(" ,") && !source.contains(" ?") &&
       !source.contains(" !") && !source.contains(" :") && !source.contains(" ;") &&
       !source.contains(" %")) source else cleanOcr(raw)
-    exact(learned,"learned",source)?.takeIf { TranslationQuality.usable(source,it) }?.let { return GtaResult(it,"learned") }
-    if (clean != source) exact(learned,"learned",clean)?.takeIf { TranslationQuality.usable(clean,it) }?.let { return GtaResult(it,"learned") }
+    if (hasLearned) {
+      exact(learned,"learned",source)?.takeIf { TranslationQuality.usable(source,it) }?.let { return GtaResult(it,"learned") }
+      if (clean != source) exact(learned,"learned",clean)?.takeIf { TranslationQuality.usable(clean,it) }?.let { return GtaResult(it,"learned") }
+    }
     alias(clean)?.let { return it }
     val colon=clean.indexOf(": ")
     if (colon in 2..31) {
@@ -233,7 +237,7 @@ internal class GtaStore @JvmOverloads constructor(base: File, extra: File, index
     if (find(source) != null) { session.event("ALREADY_KNOWN"); return }
     insert.bindString(1,source)
     insert.bindString(2,tr)
-    if (insert.executeInsert() != -1L) session.inserted()
+    if (insert.executeInsert() != -1L) { hasLearned = true; session.inserted() }
   }
 
   override fun close() { insert.close(); side?.close(); learned.close(); db.close() }

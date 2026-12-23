@@ -78,6 +78,14 @@ fun main() {
     repeat(9) { gate.observe(null,t); t+=33 }
     check(gate.screen==null)
   }
+  val fragment=OcrLine("M7.", FrameRect(.12,.347,.09,.04),1)
+  val beforeFragment=OcrLine("You do not want to mess with", FrameRect(.12,.294,.73,.04),1)
+  check(SmartOcr.chatRows(listOf(beforeFragment,fragment)).single().text.endsWith("with M7."))
+  check(SmartOcr.chatRows(listOf(fragment)).isEmpty() && SmartOcr.group(listOf(fragment)).isEmpty())
+  val truncated=FrameRect(.53,.14,.194,.366)
+  val tail=List(5) { i -> OcrLine("Important message number $i",FrameRect(.56,.34+.061*i,.134,.034),i/2) }
+  val fixed=ScreenChat.separate(OcrFrame(ByteArray(1280*720),1280,720),tail,truncated,null)
+  check(fixed!=null && fixed.others.isEmpty() && fixed.panel.bottom>tail.last().rect.bottom)
   val messages=mutableListOf<String>()
   for (x in listOf(680,130)) for (reverse in listOf(false,true)) for (n in listOf(1,5)) {
     val scene=checkNotNull(fullFrame(x,n,reverse)) {"missing panel $x $n"}

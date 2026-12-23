@@ -82,6 +82,18 @@ def build(out):
                 assert all(parts)
                 add(' '.join(parts),t,'joined')
                 for part,target in aligned(parts,t): add(part,target,'segment')
+        # Manually reviewed crops from the reference conversation. These are
+        # explicit translations, never a match against the longer parent text.
+        assert lines[111026][1] == "It's condemned Mami. No one gonna live in that."
+        assert lines[111027][1].startswith("Walk away mami! You do not want to mess with M7.")
+        for src,tgt in [
+            ("It's condemned Mami.", "Mami, o ev oturulacak durumda değil."),
+            ("No one gonna live in that.", "Orada kimse yaşamaz."),
+            ("Walk away mami!", "Uzak dur Mami!"),
+            ("You do not want to mess with M7.", "M7'ye bulaşmak istemezsin."),
+            ("Walk away mami! You do not want to mess with M7.", "Uzak dur Mami! M7'ye bulaşmak istemezsin."),
+        ]:
+            if key(src) not in entries: add(src,tgt,'reviewed')
         # A dropped final question mark is recoverable only for long, unique questions.
         # A written period/exclamation is never redirected to this fallback.
         for k,(t,kind) in list(entries.items()):
