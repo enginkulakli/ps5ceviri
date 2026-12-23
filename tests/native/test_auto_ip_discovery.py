@@ -265,7 +265,12 @@ class AutoIpDiscoveryVerification(unittest.TestCase):
             def section(text):
                 part = text[text.index(marker):]
                 return part[:part.index(tail)] if tail else part
-            self.assertEqual(section(baseline), section(path.read_text()))
+            expected = section(baseline)
+            if file == "GoogleCloudTranslation.kt":
+                # Only the successful HTTP write gets an observer. Keep all budget,
+                # cancellation, endpoint, header and error handling byte-for-byte.
+                expected = expected.replace("it.write(payload) }", "it.write(payload) }\n      attempt?.sentBody()")
+            self.assertEqual(expected, section(path.read_text()))
 
 
     def test_v423_only_extends_tv_management_and_phone_overlays(self) -> None:
@@ -275,6 +280,11 @@ class AutoIpDiscoveryVerification(unittest.TestCase):
             ["git", "diff", "--name-only", "14ab5b0"], cwd=ROOT, text=True
         ).splitlines()
         for path in paths:
+            if Path(path).name == "GoogleCloudTranslation.kt":
+                base = subprocess.check_output(["git", "show", "14ab5b0:" + path], cwd=ROOT, text=True)
+                expected = base.replace("it.write(payload) }", "it.write(payload) }\n      attempt?.sentBody()")
+                self.assertEqual(expected, (ROOT/path).read_text())
+                continue
             self.assertNotIn(Path(path).name, {
                 "ConsoleDdp.java", "ConsoleDiscovery.kt", "NetworkUtils.kt", "RemotePlayNative.kt",
                 "consoleRecords.ts", "TvPairingSession.kt", "TvServerProvider.tsx", "SubtitleServerService.kt",

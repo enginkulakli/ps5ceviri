@@ -126,7 +126,7 @@ private fun checkStationaryConversation() {
   for (tick in 1..120) {
     val jitter = if (tick%2==0) .009 else -.007
     val rows = initial.mapIndexed { i,b ->
-      b.copy(text = if (i==0) "Are we meeting\nat the station!" else b.text,
+      b.copy(text = if (i==0) "Are we meeting\nat the station?" else b.text,
         rect=b.rect.copy(y=b.rect.y+jitter, x=b.rect.x-jitter, h=b.rect.h-jitter),
         bubble=if(tick%3==0) null else Bubble(0x225544,Lane.RIGHT,1))
     }.toMutableList()

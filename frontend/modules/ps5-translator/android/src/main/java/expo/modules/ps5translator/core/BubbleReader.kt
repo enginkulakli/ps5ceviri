@@ -77,7 +77,7 @@ internal class BubbleReader(private val w: Int, private val h: Int, private val 
       }
       if (group == null) groups.add(mutableListOf(hit)) else group.add(hit)
     }
-    if (groups.isEmpty()) return SmartOcr.group(lines)
+    if (groups.isEmpty()) return if (handsetCrop) SmartOcr.chatRows(lines) else SmartOcr.group(lines)
     // Recover short lines whose glyphs hid the background.
     fallback.removeAll { line ->
       val owner = groups.singleOrNull { it.first().box.overlap(line.rect) > .94 } ?: return@removeAll false
@@ -99,6 +99,6 @@ internal class BubbleReader(private val w: Int, private val h: Int, private val 
       }
       DetectedText(text.take(420), box, Bubble(first.color and 0xffffff, lane, ordered.size.coerceIn(1,20)))
     }
-    return (result + SmartOcr.group(fallback)).sortedBy { it.rect.y }.take(48)
+    return (result + (if (handsetCrop) SmartOcr.chatRows(fallback) else SmartOcr.group(fallback))).sortedBy { it.rect.y }.take(48)
   }
 }

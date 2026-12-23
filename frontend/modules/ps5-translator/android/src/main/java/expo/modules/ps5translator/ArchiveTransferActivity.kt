@@ -18,9 +18,9 @@ class ArchiveTransferActivity : Activity() {
     if (transfer == null || transfer.token != token) { finish(); return }
     if (savedInstanceState != null) return
     val chooser = Intent(if (transfer.enabledExport) Intent.ACTION_CREATE_DOCUMENT else Intent.ACTION_OPEN_DOCUMENT)
-      .setType(if (transfer.enabledExport) "application/json" else "*/*")
+      .setType(if (transfer.report != null) "text/plain" else if (transfer.enabledExport) "application/json" else "*/*")
       .addCategory(Intent.CATEGORY_OPENABLE)
-    if (transfer.enabledExport) chooser.putExtra(Intent.EXTRA_TITLE, "PS5-Cevirmen-Arsiv-v1.json")
+    if (transfer.enabledExport) chooser.putExtra(Intent.EXTRA_TITLE, if (transfer.report != null) "PS5-Tani-28.txt" else "PS5-Cevirmen-Arsiv-v1.json")
     try {
       @Suppress("DEPRECATION")
       startActivityForResult(chooser, 1)
@@ -47,7 +47,10 @@ class ArchiveTransferActivity : Activity() {
       try {
         val result = if (transfer.enabledExport) {
           val stream = app.contentResolver.openOutputStream(uri) ?: error("Dosya açılamadı.")
-          stream.use { db.exportArchive(transfer.game, it) }
+          stream.use {
+            if (transfer.report != null) it.write(transfer.report.toByteArray(Charsets.UTF_8))
+            else db.exportArchive(transfer.game, it)
+          }
           "{\"exported\":true}"
         } else {
           val stream = app.contentResolver.openInputStream(uri) ?: error("Dosya açılamadı.")
@@ -66,13 +69,13 @@ class ArchiveTransferActivity : Activity() {
     finish()
   }
 
-  private data class Transfer(val token: String, val enabledExport: Boolean, val game: String?, val promise: Promise)
+  private data class Transfer(val token: String, val enabledExport: Boolean, val game: String?, val promise: Promise, val report: String?)
 
   companion object {
     private val pending = AtomicReference<Transfer?>()
 
-    internal fun open(context: Context, enabledExport: Boolean, game: String?, promise: Promise) {
-      val transfer = Transfer(UUID.randomUUID().toString(), enabledExport, game, promise)
+    internal fun open(context: Context, enabledExport: Boolean, game: String?, promise: Promise, report: String? = null) {
+      val transfer = Transfer(UUID.randomUUID().toString(), enabledExport, game, promise, report)
       check(pending.compareAndSet(null, transfer)) { "Bir arşiv dosyası işlemi zaten açık." }
       try {
         context.startActivity(Intent(context, ArchiveTransferActivity::class.java)

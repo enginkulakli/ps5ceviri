@@ -289,6 +289,10 @@ class Ps5TranslatorModule : Module() {
     AsyncFunction("getScreenOcrDiagnostics") { ScreenOcrDiagnostics.snapshot() }
     AsyncFunction("isScreenOcrDiagnosticsEnabled") { ScreenOcrDiagnostics.enabled }
 
+    AsyncFunction("setGtaTrace") { enabled: Boolean -> GtaArchive.live.configure(enabled) }
+    AsyncFunction("exportGtaTrace") { promise: Promise ->
+      ArchiveTransferActivity.open(context, true, null, promise, GtaArchive.live.diagnostic())
+    }
     AsyncFunction("getGtaSession") { GtaArchive.live.snapshot() }
     AsyncFunction("getGtaCounts") { promise: Promise ->
       val app = context.applicationContext

@@ -2,6 +2,12 @@ package expo.modules.ps5translator.core
 
 /** The pipeline owns the slots. The transport may register a release action on its I/O thread. */
 internal class TranslationAttempt {
+  var ticket = 0
+  var onSend: (() -> Unit)? = null
+  var onCancel: (() -> Unit)? = null
+  @Volatile var sent = false
+    private set
+  fun sentBody() { if (!sent) { sent = true; onSend?.invoke() } }
   @Volatile var cancelled = false
     private set
   @Volatile var transportAttached = false
@@ -24,6 +30,7 @@ internal class TranslationAttempt {
       cancelled = true
       abort.also { abort = null }
     }
+    onCancel?.invoke()
     action?.invoke()
   }
 }

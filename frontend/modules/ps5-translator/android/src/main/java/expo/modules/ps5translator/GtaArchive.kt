@@ -1,6 +1,7 @@
 package expo.modules.ps5translator
 
 import android.content.Context
+import expo.modules.ps5translator.core.cleanOcr
 import android.database.sqlite.SQLiteDatabase
 import expo.modules.ps5translator.core.GtaMatch
 import expo.modules.ps5translator.core.TranslationQuality
@@ -17,7 +18,7 @@ internal class GtaArchive private constructor(private val app: Context) {
   companion object {
     @Volatile var live = GtaSession()
       private set
-    fun beginSession() = GtaSession().also { live = it }
+    fun beginSession() = GtaSession().also { it.configure(live.tracing); live = it }
     private var instance: GtaArchive? = null
     @Synchronized fun get(app: Context, worker: java.util.concurrent.Executor): GtaArchive =
       instance ?: GtaArchive(app).also {
@@ -29,13 +30,34 @@ internal class GtaArchive private constructor(private val app: Context) {
   private val digest = "c22f277c431a18eb349c5c31583d4f2a1ab8ca9d21cc230f474ef83ed4f0bef2"
   private lateinit var store: GtaStore
   fun counts() = store.counts()
-  fun find(raw: String) = store.find(raw)
+  fun lookup(raw: String) = store.lookup(raw)
   fun save(raw: String, tr: String, session: GtaSession) = store.save(raw, tr, session)
+
+  private fun installIndex() {
+    val hashes = app.assets.open("gta28.sha").bufferedReader().use { it.readText().trim().lines() }
+    val dir = app.noBackupFilesDir
+    for ((n,name) in listOf("gta28.sqlite","gta28.bits").withIndex()) {
+      val out = File(dir,name)
+      val marker = File(dir,"$name.sha")
+      if (out.exists() && marker.exists() && marker.readText() == hashes[n] &&
+        (n != 1 || out.length() == 393216L)) continue
+      val tmp = File(dir,"$name.part")
+      val stream = if (n == 0) GZIPInputStream(app.assets.open("gta28.gz"),65536)
+                   else app.assets.open("gta28.bits")
+      val hash = MessageDigest.getInstance("SHA-256")
+      java.security.DigestInputStream(stream,hash).use { input ->
+        tmp.outputStream().use { input.copyTo(it,65536) }
+      }
+      check(hash.digest().joinToString("") { "%02x".format(it) } == hashes[n])
+      check(tmp.renameTo(out))
+      marker.writeText(hashes[n])
+    }
+  }
 
   private fun prepare() {
     val file = File(app.noBackupFilesDir, "gta-$digest.sqlite")
     runCatching {
-      if (!file.exists()) {
+      if (!file.exists() || file.length() != 62078976L) {
         val tmp = File(file.path + ".part")
         try {
           val hash = MessageDigest.getInstance("SHA-256")
@@ -58,7 +80,10 @@ internal class GtaArchive private constructor(private val app: Context) {
           check(tmp.renameTo(file))
         } finally { tmp.delete() }
       }
-      store = GtaStore(file, File(app.noBackupFilesDir, "gta-learned-v1.sqlite"))
+      val indexed = runCatching { installIndex() }.isSuccess
+      val extra = File(app.noBackupFilesDir, "gta-learned-v1.sqlite")
+      store = runCatching { GtaStore(file, extra, indexed) }.getOrElse { GtaStore(file, extra, false) }
+      if (!indexed) live.event("INDEX_UNAVAILABLE")
     }.onFailure { android.util.Log.w("GtaArchive", "GTA archive unavailable", it) }
   }
 
@@ -67,19 +92,73 @@ internal class GtaArchive private constructor(private val app: Context) {
 // One session per Remote Play pipeline. Late writes belong to their original session.
 internal class GtaSession {
   private val hits = AtomicLong()
+  private val learned = AtomicLong()
+  private val ram = AtomicLong()
+  private val http = AtomicLong()
+  private val retries = AtomicLong()
   private val online = AtomicLong()
   private val added = AtomicLong()
   private val failures = AtomicLong()
+  private val rejected = AtomicLong()
+  private val plates = AtomicLong()
+  private val trace = ArrayDeque<String>()
+  private val start = System.nanoTime()
+  private val openings = AtomicLong()
+  @Volatile var tracing = false
+    private set
+  @Synchronized fun configure(on: Boolean) {
+    if (on) { trace.clear(); openings.set(0) }
+    tracing = on
+  }
+  // Closed vocabulary at call sites. No OCR, translations, endpoints or exception messages.
+  @Synchronized fun record(code: String, a: Int, b: Int, c: Int, d: Int) {
+    if (!tracing) return
+    if (trace.size >= 1600) trace.removeFirst()
+    if (code=="PHONE_IN" || code=="SCREEN_CHAT_START") openings.incrementAndGet()
+    trace.addLast("${(System.nanoTime()-start)/1000000},${openings.get()},$code,$a,$b,$c,$d")
+  }
+  fun event(code: String, a: Int=0, b: Int=0, c: Int=0, d: Int=0) {
+    if (tracing) record(code,a,b,c,d)
+  }
+  fun diagnostic(): String {
+    val copy = synchronized(this) { trace.toList() }
+    return "PS5 4.3.0 (28) "+snapshot()+"\nms,opening,event,a,b,c,d\n"+copy.joinToString("\n")
+  }
   fun hit() { hits.incrementAndGet() }
-  fun translated() { online.incrementAndGet() }
-  fun inserted() { added.incrementAndGet() }
-  fun failed() { failures.incrementAndGet() }
-  fun snapshot(): String = JSONObject().put("hits",hits.get()).put("online",online.get())
+  fun learnedHit() { learned.incrementAndGet() }
+  fun ramHit() { ram.incrementAndGet(); event("RAM") }
+  fun request(retry: Boolean, ticket: Int) {
+    http.incrementAndGet()
+    if (retry) retries.incrementAndGet()
+    event(if (retry) "HTTP_RETRY" else "HTTP_SEND",ticket)
+  }
+  fun plate() { plates.incrementAndGet(); event("PLATE_REJECT") }
+  fun translated(id: Int) { online.incrementAndGet(); event("ONLINE_OK",id) }
+  fun translated() = translated(0)
+  fun inserted() { added.incrementAndGet(); event("INSERT") }
+  fun failed() { failures.incrementAndGet(); event("STORE_ERROR") }
+  fun invalid() { rejected.incrementAndGet(); event("SKIP_UNCERTAIN") }
+  fun snapshot(): String = JSONObject().put("hits",hits.get()+learned.get()).put("online",online.get())
+    .put("baseHits",hits.get()).put("learnedHits",learned.get()).put("ram",ram.get())
+    .put("http",http.get()).put("retries",retries.get()).put("plates",plates.get())
+    .put("rejected",rejected.get()).put("tracing",if (tracing) 1L else 0L)
     .put("added",added.get()).put("failures",failures.get()).toString()
 }
 
+internal data class GtaResult(val text: String?, val kind: String)
+
 /** Confined to the serial archive executor. The learned database survives asset replacement. */
-internal class GtaStore(base: File, extra: File) : java.io.Closeable {
+internal class GtaStore @JvmOverloads constructor(base: File, extra: File, indexed: Boolean = true) : java.io.Closeable {
+  private val side = File(base.parentFile, "gta28.sqlite").takeIf { indexed && it.exists() }?.let {
+    SQLiteDatabase.openDatabase(it.path, null, SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS)
+  }
+  private val filter = File(base.parentFile,"gta28.bits").takeIf { side != null && it.length()==393216L }?.readBytes()
+  private fun possible(key: String, block: Int): Boolean {
+    val bits = filter ?: return true
+    if (key.any { it.code > 127 }) return true
+    val h = key.hashCode() and 0xfffff
+    return (bits[block*131072+(h ushr 3)].toInt() and (1 shl (h and 7))) != 0
+  }
   private val db = SQLiteDatabase.openDatabase(base.path, null,
     SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS)
   private val learned = SQLiteDatabase.openOrCreateDatabase(extra, null)
@@ -99,27 +178,63 @@ internal class GtaStore(base: File, extra: File) : java.io.Closeable {
       if (it.moveToFirst()) it.getString(0) else null
     }
 
-  fun find(raw: String): String? {
+  fun find(raw: String): String? = lookup(raw).text
+
+  private fun alias(raw: String, name: String? = null): GtaResult? {
+    if (raw.isBlank()) return null
+    val index = side ?: return null
+    val key = GtaMatch.aliasKey(raw)
+    if (!possible(key,1)) return null
+    index.rawQuery("SELECT tr,kind,names FROM aliases WHERE en=?", arrayOf(key)).use {
+      if (!it.moveToFirst()) return null
+      if (name != null && name.lowercase() !in it.getString(2).split('|')) return null
+      if (it.getString(1)=="missing_question" && !raw.last().isLetter()) return null
+      val tr = it.getString(0)
+      if (!TranslationQuality.usable(raw,tr)) return null
+      return if (name == null) GtaResult(tr,it.getString(1))
+        else GtaResult("$name: $tr","speaker")
+    }
+  }
+
+  fun lookup(raw: String): GtaResult {
     val source = GtaMatch.clean(raw)
-    if (source.isEmpty()) return null
-    val base = exact(db,"lines",source)
-    if (base != null && TranslationQuality.usable(source,base)) return base
-    exact(learned,"learned",source)?.let { return it }
-    if (source.length !in 15..800 || source.any(Char::isDigit)) return null
+    if (source.isEmpty()) return GtaResult(null,"empty")
+    val base = if (possible(source,0)) exact(db,"lines",source) else null
+    if (base != null && TranslationQuality.usable(source,base)) return GtaResult(base,"exact")
+    val clean = if (raw == source && source.none { it.code > 127 } &&
+      !source.contains(" .") && !source.contains(" ,") && !source.contains(" ?") &&
+      !source.contains(" !") && !source.contains(" :") && !source.contains(" ;") &&
+      !source.contains(" %")) source else cleanOcr(raw)
+    exact(learned,"learned",source)?.takeIf { TranslationQuality.usable(source,it) }?.let { return GtaResult(it,"learned") }
+    if (clean != source) exact(learned,"learned",clean)?.takeIf { TranslationQuality.usable(clean,it) }?.let { return GtaResult(it,"learned") }
+    alias(clean)?.let { return it }
+    val colon=clean.indexOf(": ")
+    if (colon in 2..31) {
+      val body=clean.substring(colon+2)
+      if (body.length >= 5 && ':' !in body) alias(body,clean.substring(0,colon))?.let { return it }
+      return GtaResult(null,"speaker_miss")
+    }
+    if (base != null) return GtaResult(null,"quality")
+    if (source.length !in 15..800 || source.any(Char::isDigit)) return GtaResult(null,"strict")
+    val visual = GtaMatch.visual(source)
+    if (!possible(visual,2)) return GtaResult(null,"absent")
     val matches = mutableListOf<Pair<String,String>>()
-    db.rawQuery("SELECT en,tr FROM lines WHERE visual=? LIMIT 9", arrayOf(GtaMatch.visual(source))).use {
+    db.rawQuery("SELECT en,tr FROM lines WHERE visual=? LIMIT 9", arrayOf(visual)).use {
       while (it.moveToNext()) matches.add(it.getString(0) to it.getString(1))
     }
-    return GtaMatch.select(source, matches)
+    val hit = GtaMatch.select(source, matches)
+    return GtaResult(hit,when { hit != null -> "visual"; matches.isEmpty() -> "absent"
+      matches.size > 1 -> "ambiguous"; else -> "unsafe" })
   }
 
   fun save(raw: String, tr: String, session: GtaSession) {
-    val source = GtaMatch.clean(raw)
-    if (source.isEmpty() || tr.isBlank() || find(source) != null) return
+    val source = cleanOcr(raw)
+    if (!GtaMatch.learnable(source,tr)) { session.invalid(); return }
+    if (find(source) != null) { session.event("ALREADY_KNOWN"); return }
     insert.bindString(1,source)
     insert.bindString(2,tr)
     if (insert.executeInsert() != -1L) session.inserted()
   }
 
-  override fun close() { insert.close(); learned.close(); db.close() }
+  override fun close() { insert.close(); side?.close(); learned.close(); db.close() }
 }

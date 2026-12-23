@@ -69,7 +69,8 @@ export default function TranslateScreen() {
     queryKey: ["gta-session"],
     enabled: hasNative("getGtaSession"),
     queryFn: async () => JSON.parse(await nativeModule!.getGtaSession()) as {
-      hits: number; online: number; added: number; failures: number;
+      baseHits: number; learnedHits: number; online: number; added: number; failures: number;
+      ram: number; http: number; plates: number; tracing: number; retries: number; rejected: number;
     },
     refetchInterval: 1000,
   });
@@ -102,15 +103,31 @@ export default function TranslateScreen() {
 
       <Card testID="gta-session">
         <Text style={styles.label}>GTA · Son PS5 oturumu</Text>
-        <View style={styles.rowBetween}>
-          {([["GTA arşivi", gta?.hits], ["Online", gta?.online], ["Yeni kayıt", gta?.added]] as const).map(([label, value]) =>
-            <View key={label} style={{ flex: 1 }}>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", rowGap: space.sm }}>
+          {([["Hazır GTA", gta?.baseHits], ["Öğrenilen", gta?.learnedHits], ["RAM", gta?.ram],
+            ["API isteği", gta?.http], ["Online", gta?.online], ["Yeni kayıt", gta?.added]] as const).map(([label, value]) =>
+            <View key={label} style={{ width: "33.33%" }}>
               <Text style={styles.version}>{gtaError || value == null ? "—" : value.toLocaleString("tr-TR")}</Text>
               <Text style={styles.meta}>{label}</Text>
             </View>
           )}
         </View>
+        <Text style={styles.meta}>Elenen plaka {gta?.plates ?? 0} · Tekrar {gta?.retries ?? 0} · Şüpheli kayıt {gta?.rejected ?? 0}</Text>
         {!!gta?.failures && <Text style={styles.meta}>{gta.failures} çeviri kaydedilemedi.</Text>}
+        {hasNative("setGtaTrace") && <View style={styles.rowBetween}>
+          <Chip testID="gta-trace" label={gta?.tracing ? "Tanılamayı durdur" : "Tanılamayı başlat"}
+            selected={!!gta?.tracing} onPress={async () => {
+              try {
+                await nativeModule!.setGtaTrace(!gta?.tracing);
+                await qc.invalidateQueries({ queryKey: ["gta-session"] });
+              } catch { Alert.alert("Tanılama değiştirilemedi."); }
+            }} />
+          <Chip testID="gta-export" label="Dışa aktar" selected={false} onPress={async () => {
+            try { await nativeModule!.exportGtaTrace(); }
+            catch { Alert.alert("Tanılama dosyası yazılamadı."); }
+          }} />
+        </View>}
+        {!!gta?.tracing && <Text style={styles.meta}>Son 1.600 olay bellekte tutulur. Oturum değişmeden dışa aktar. Metin, görüntü ve anahtar kaydedilmez.</Text>}
       </Card>
       <SectionTitle title="Canlı altyazı" />
       <Card testID="current-subtitle-card">

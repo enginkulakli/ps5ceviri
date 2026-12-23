@@ -41,7 +41,7 @@ internal object SmartTextMatcher {
     if (cleaned.isEmpty()) return ""
     val tokens = wordPattern.findAll(cleaned).map { it.value }.toList()
     // Preserve numeric separators and signs in cache keys (1.5, 1:5 and -15 differ).
-    if (cleaned.any(Char::isDigit)) return cleaned.trimEnd('.', '!', '?', ',')
+    if ('?' in cleaned || cleaned.any(Char::isDigit)) return cleaned.trimEnd('.', '!', ',')
     return if (tokens.isEmpty()) cleaned else tokens.joinToString(" ")
   }
 
@@ -54,7 +54,7 @@ internal object SmartTextMatcher {
     if (tokens.isEmpty()) return canonicalKey(raw)
     return tokens.joinToString(" ") { token ->
       if (token.any(Char::isDigit) && token.none(Char::isLetter)) token
-      else foldVisualConfusions(token)
+      else foldVisualConfusions(token.replace('h','n').replace('l','i').replace('q','g'))
     }
   }
 
@@ -68,6 +68,7 @@ internal object SmartTextMatcher {
     val nb = normalizeDisplay(b)
     if (na.isEmpty() || nb.isEmpty()) return na == nb
     if (na == nb) return true
+    if (('?' in na) != ('?' in nb)) return false
 
     // Guard 1: Multi-line subtitles must match line-by-line when both contain line breaks
     // so a changed second line is never hidden behind a shared first line.
@@ -98,10 +99,11 @@ internal object SmartTextMatcher {
       }
       val nameA = canonicalKey(speakerA.groupValues[1])
       val nameB = canonicalKey(speakerB.groupValues[1])
-      if (nameA != nameB && !isMinorOcrWordJitter(nameA, nameB)) return false
+      if (nameA != nameB) return false
       return areSingleLineEquivalent(speakerA.groupValues[2], speakerB.groupValues[2])
     }
 
+    if (('?' in a) != ('?' in b)) return false
     val ca = canonicalKey(a)
     val cb = canonicalKey(b)
     if (ca == cb) return true
@@ -156,7 +158,7 @@ internal object SmartTextMatcher {
     // and NOT real distinct short words (e.g., "The room is cold." vs "The room is gold.").
     if (wordsA.size != wordsB.size) {
       // Allow at most 1 word count delta (e.g. accidental space inside a word) if edit distance <= 2.
-      return abs(wordsA.size - wordsB.size) == 1 && dist <= 2 && maxLen >= 20
+      return maxLen >= 20 && wordsA.joinToString("") == wordsB.joinToString("")
     }
     var changedWords = 0
     for (i in wordsA.indices) {
@@ -179,13 +181,8 @@ internal object SmartTextMatcher {
 
     if (isVisualConfusionOnly(w1, w2)) return true
 
-    // For general single-char OCR typos (like lantern/lanterh or tonight/toniqht):
-    // require word length >= 5 and do NOT allow different first characters unless visually confusable.
-    val maxLen = maxOf(w1.length, w2.length)
-    if (maxLen < 5) return false
-    if (w1[0] != w2[0] && !isConfusableCharPair(w1[0], w2[0])) return false
-    val dist = levenshteinBounded(w1, w2, 2)
-    return if (maxLen <= 7) dist <= 1 else dist <= 2
+    // An edit distance of one is not evidence of OCR jitter (driver/diver).
+    return false
   }
 
   private fun isVisualConfusionOnly(w1: String, w2: String): Boolean {

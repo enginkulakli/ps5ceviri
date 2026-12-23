@@ -7,7 +7,7 @@ import kotlin.math.roundToInt
 /** Pixel-only probe for the portrait handset in GTA's 16:9 Remote Play feed. */
 internal class GtaPhoneDetector {
   data class Hit(val screen: FrameRect, val frame: Boolean, val edges: Boolean,
-                 val status: Boolean, val bubbles: Boolean, val continuity: Int) {
+                 val status: Boolean, val bubbles: Boolean, val continuity: Int, val content: Boolean = false) {
     val score get() = (if (frame) 1 else 0) + (if (edges) 1 else 0) +
       (if (status) 1 else 0) + (if (bubbles) 1 else 0)
   }
@@ -19,6 +19,8 @@ internal class GtaPhoneDetector {
     const val CONTRAST = 26
     val tilts = intArrayOf(0, -1, 1, -2, 2)
   }
+  var reason = "FRAME_INVALID"
+    private set
   private val pixels = IntArray(W * H)
   private val rising = IntArray(W)
   private val falling = IntArray(W)
@@ -27,6 +29,7 @@ internal class GtaPhoneDetector {
   // Absolute reads leave the MediaCodec planes untouched. No bitmap or chroma conversion.
   fun detect(yPlane: ByteBuffer, width: Int, height: Int, rowStride: Int, pixelStride: Int,
              left: Int = 0, top: Int = 0): Hit? {
+    reason = "FRAME_INVALID"
     if (width < W || height < H || width.toDouble()/height !in 1.65..1.90 ||
       rowStride <= 0 || pixelStride <= 0 || left < 0 || top < 0) return null
     val start = yPlane.position() + top * rowStride + left * pixelStride
@@ -37,6 +40,7 @@ internal class GtaPhoneDetector {
         pixels[y*W+x] = yPlane.get(row + (2*x+1)*width/(2*W)*pixelStride).toInt() and 255
       }
     }
+    reason = "NO_RAILS"
     var best: Hit? = null
     var ambiguous = false
     // A slight lean is common while the player is moving. Vote for pairs
@@ -65,6 +69,7 @@ internal class GtaPhoneDetector {
           if (falling[r] < 22 || falling[r] <= falling[r-1] || falling[r] < falling[r+1]) continue
           if ((rising[l] + falling[r] >= strong) != (pass == 0)) continue
           if (--remaining < 0) break
+          reason = "GEOMETRY"
           val hit = assess(l,r) ?: continue
           val previous = best
           if (previous == null || hit.score > previous.score) {
@@ -78,6 +83,13 @@ internal class GtaPhoneDetector {
           }
         }
       }
+    }
+    reason = when {
+      ambiguous -> "AMBIGUOUS"
+      best == null -> reason
+      best.score >= 3 -> "STRONG"
+      best.content -> "LIST_OR_SINGLE"
+      else -> "LOW_VOTES"
     }
     return if (ambiguous) null else best
   }
@@ -174,6 +186,9 @@ internal class GtaPhoneDetector {
     // Look for multiple filled, inset horizontal message bands. Glyph
     // holes are tolerated, full-width bars and tiny icons are excluded.
     var bands = 0
+    var textRows = 0
+    var textRun = 0
+    var longest = 0
     var run = 0
     var gap = 0
     for (y in first+h/8..last-2) {
@@ -184,10 +199,15 @@ internal class GtaPhoneDetector {
         val bg = (a+b)/2
         for (x in l+inset+1 until r-inset-1) if (abs(value(x,y)-bg) >= 28) count++
       }
+      // Sparse text runs cover inbox rows that do not have filled bubbles.
+      if (count*100 in 8*w..72*w) {
+        if (++textRun == 2) textRows++
+      } else textRun = 0
       if (count*100 in 22*w..88*w) {
         if (gap >= 2) run = 0
         gap = 0
         run++
+        longest = maxOf(longest,run)
         if (run == maxOf(3,h/26)) bands++
       } else gap++
     }
@@ -195,7 +215,9 @@ internal class GtaPhoneDetector {
     val x1 = r + maxOf(offsets[first],offsets[last])
     if (x0 < 0 || x1 > W) return null
     return Hit(FrameRect(x0.toDouble()/W, first.toDouble()/H, (x1-x0).toDouble()/W, h.toDouble()/H),
-      frame, edges, status, bands >= 2, both*100/h)
+      frame, edges, status, bands >= 2, both*100/h,
+      frame && edges && both*100 >= 84*h && (textRows >= 3 ||
+        (bands == 1 && longest in 4..h/4)))
   }
 }
 
@@ -209,35 +231,59 @@ internal class GtaPhoneGate {
   private var lastProbe = -1L
   val uncertain get() = misses > 0
 
-  fun due(now: Long) = lastProbe < 0 || matches > 0 || misses > 0 || now-lastProbe >= 150
+  private var support = -1L
+  private var lastGood = -1L
+  private var bridge = false
+  private var detailCount = 0
+  fun due(now: Long) = lastProbe < 0 || matches > 0 || detailCount > 0 ||
+    (misses > 0 && now-lastProbe >= 30) || now-lastProbe >= 150
 
   fun observe(hit: GtaPhoneDetector.Hit?, now: Long) {
-    val box = hit?.takeIf { it.score >= 3 }?.screen
-    if (lastProbe >= 0 && now-lastProbe > 400) matches = 0
-    lastProbe = now
     val old = screen
-    if (old != null && box != null && old.distance(box) <= .22) {
-      candidate = null
-      matches = 0
+    val box = hit?.screen
+    val strong = hit != null && hit.score >= 3
+    val detailed = hit?.content == true
+    val outline = hit != null && hit.frame && hit.edges && hit.continuity >= 80
+    val prior = candidate
+    val same = box != null && prior != null && now-lastProbe <= 400 &&
+      prior.distance(box) < .065 && abs(prior.h-box.h) < .09 && abs(prior.w-box.w) < .05
+    lastProbe = now
+    if (old != null && box != null && abs(old.h-box.h) < .12 && abs(old.w-box.w) < .07 &&
+      ((old.distance(box) <= .22 && strong) ||
+        (old.distance(box) <= .06 && (detailed || (outline && now-lastGood <= 650))))) {
+      clearCandidate()
       misses = 0
-      if (old.distance(box) > .009 || abs(old.w-box.w) > .015 || abs(old.h-box.h) > .018) screen = box
+      support = now
+      if (strong || detailed) lastGood = now
+      if ((strong || detailed) && (old.distance(box) > .009 ||
+          abs(old.w-box.w) > .015 || abs(old.h-box.h) > .018)) screen = box
       return
     }
-    // Confirm a large jump like a fresh detection, preserving the chat
-    // tracker if the same region reappears consistently at a new position.
-    val prior = candidate
-    matches = when {
-      box == null -> 0
-      prior != null && prior.distance(box) < .065 && abs(prior.h-box.h) < .09 -> matches+1
-      else -> 1
+    if (!same) clearCandidate()
+    when {
+      strong || detailed -> {
+        candidate = box
+        if (strong) matches++
+        detailCount++
+      }
+      // Bridge one frame only when both rails and caps still agree with this candidate.
+      outline && same && matches > 0 && !bridge -> bridge = true
+      else -> clearCandidate()
     }
-    candidate = box
-    if (matches == 3) {
+    if (matches >= 3 || detailCount >= 4) {
       screen = box
-      matches = 0
+      support = now
+      lastGood = now
       misses = 0
-      candidate = null
-    } else if (old != null && ++misses >= 3) reset()
+      clearCandidate()
+    } else if (old != null && ++misses >= 3 && now-support >= 210) reset()
+  }
+
+  private fun clearCandidate() {
+    candidate = null
+    matches = 0
+    detailCount = 0
+    bridge = false
   }
 
   // Message identity and OCR coordinates stay relative to the handset.
@@ -257,8 +303,9 @@ internal class GtaPhoneGate {
 
   fun reset() {
     screen = null
-    candidate = null
-    matches = 0
+    clearCandidate()
+    lastGood = -1L
+    support = -1L
     misses = 0
     lastProbe = -1L
   }

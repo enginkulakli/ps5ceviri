@@ -1,0 +1,151 @@
+package expo.modules.ps5translator.core
+
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+/** Reads only existing luma; never copies a movie frame or retains one after OCR. */
+private fun OcrFrame.light(x: Int, y: Int): Int =
+  nv21[y.coerceIn(0,height-1)*width+x.coerceIn(0,width-1)].toInt() and 255
+
+internal object VehiclePlate {
+  private val code = Regex("[A-Z0-9]{4,9}")
+  private val meaningful = Regex("(?:LEVEL|ZONE|ROAD|ROUTE|GATE|EXIT|UNIT|CODE|FLOOR|PRESS|ROOM|RANK|STAGE|SCORE|TIME|TEAM|MILE|GPS|LVL|TASK)[0-9]+")
+  fun candidate(text: String): Boolean {
+    if (text.length !in 4..11 || text.any { it !in 'A'..'Z' && it !in '0'..'9' && it != ' ' && it != '-' }) return false
+    val s = text.replace(" ","").replace("-","")
+    return code.matches(s) && !meaningful.matches(s) && (s.count(Char::isDigit) >= 2 || s.length >= 6)
+  }
+
+  // OCR bounds surround glyphs, not the plate. Check the physical surround on
+  // multiple scan lines. High-contrast HUD text on scenery has no enclosing panel.
+  fun reject(text: String, box: FrameRect, frame: OcrFrame, region: FrameRect? = null): Boolean {
+    if (!candidate(text)) return false
+    val cx = region?.let { it.x+it.w*box.cx } ?: box.cx
+    val cy = region?.let { it.y+it.h*box.cy } ?: box.cy
+    val w = (box.w*frame.width).roundToInt()
+    val h = (box.h*frame.height).roundToInt()
+    val x = (box.cx*frame.width).roundToInt()
+    val y = (box.cy*frame.height).roundToInt()
+    if (cx !in .15.. .85 || cy !in .37.. .91 || box.w*(region?.w ?: 1.0) !in .018.. .158 ||
+        h < 5 || h > frame.height*(if (region==null) .064 else .064/region.h) ||
+        w.toDouble()/h !in 1.85..6.9 || x-w/2 < 2 || y < h || y+h >= frame.height) return false
+    val top = y-h/2
+    val bottom = y+h/2
+    // Flat background above and below the printed code, with repeated ink strokes.
+    val samples = IntArray(18) { i -> frame.light(x+(i%9-4)*w/10, if(i<9) top-1 else bottom+1) }
+    samples.sort()
+    val bg = samples[9]
+    if (samples.count { abs(it-bg)<32 } < 12) return false
+    var glyphs=0
+    var vertical=0
+    for (i in -6..6) {
+      val xx=x+i*w/15
+      if ((-2..2).any { abs(frame.light(xx,y+it*h/6)-bg)>44 }) glyphs++
+      if ((6..16).any { abs(frame.light(xx,y-h*it/10)-bg)>38 } &&
+          (6..16).any { abs(frame.light(xx,y+h*it/10)-bg)>38 }) vertical++
+    }
+    if (glyphs < 5 || vertical < 10) return false
+    var bounded=0
+    for (dir in listOf(-1,1)) {
+      val edge=x+dir*(w/2+1)
+      for (j in -2..2) {
+        val yy=y+j*h/6
+        if ((0..h/2).any { abs(frame.light(edge+dir*it,yy)-bg)<30 } &&
+            (h/3..h*2).any { abs(frame.light(edge+dir*it,yy)-bg)>38 }) bounded++
+      }
+    }
+    val serial = text.any(Char::isDigit) && text.any(Char::isLetter)
+    return bounded >= 8 && (serial || (bounded == 10 && vertical == 13 && cx in .32.. .68 && cy in .48.. .84))
+  }
+}
+
+/** Independent full-frame OCR path. No dependency on gate state or phone coordinates. */
+internal object ScreenChat {
+  data class Result(val panel: FrameRect, val messages: List<DetectedText>, val others: List<OcrLine>)
+  private fun inside(r: FrameRect,p: FrameRect) =
+    r.cx in p.x..p.right && r.cy in p.y..p.bottom && r.w <= p.w*1.08 && r.overlap(p) >= .75
+
+  fun separate(frame: OcrFrame, rows: List<OcrLine>, hint: FrameRect?, previous: FrameRect?): Result? {
+    val small = rows.filter { it.rect.w in .009.. .285 && it.rect.h in .006.. .065 && it.text.any(Char::isLetter) }
+    if (small.isEmpty()) return null
+    val panel = hint?.takeIf { p -> small.any { inside(it.rect,p) } }
+      ?: locate(frame, small,previous) ?: return null
+    val chat = rows.filter { inside(it.rect,panel) }
+    if (chat.isEmpty()) return null
+    val local = chat.map {
+      val r = it.rect
+      val x=((r.x-panel.x)/panel.w).coerceIn(0.0,.999)
+      val y=((r.y-panel.y)/panel.h).coerceIn(0.0,.999)
+      it.copy(rect=FrameRect(x,y,minOf(r.w/panel.w,1-x),minOf(r.h/panel.h,1-y)))
+    }
+    val left = (panel.x*frame.width).toInt()
+    val top = (panel.y*frame.height).toInt()
+    val w = (panel.w*frame.width).toInt()
+    val h = (panel.h*frame.height).toInt()
+    val reader = BubbleReader(w,h,true) { x,y -> frame.light(x+left,y+top)*0x010101 }
+    val messages = reader.messages(local)
+    if (messages.isEmpty()) return null
+    return Result(panel,messages,rows.filterNot { inside(it.rect,panel) })
+  }
+
+  // Find long paired edges in either polarity, allowing interruption by scrolling.
+  // Reject a column of ordinary menu text unless both rails terminate together.
+  private fun locate(f: OcrFrame, rows: List<OcrLine>, previous: FrameRect?): FrameRect? {
+    val sx = maxOf(1,f.width/480)
+    val sy = maxOf(1,f.height/100)
+    val peaks = ArrayList<Pair<Int,Int>>()
+    for (x in sx*2 until f.width-sx*2 step sx) {
+      var support=0
+      for (y in sy until f.height step sy)
+        if (abs(f.light(x-sx,y)-f.light(x+sx,y))>=22) support++
+      if (support*sy > f.height*.235) {
+        val last=peaks.lastOrNull()
+        if (last==null || x-last.first > 3*sx) peaks.add(x to support)
+        else if (support>last.second) peaks[peaks.lastIndex]=x to support
+      }
+    }
+    val rails=peaks.sortedByDescending { it.second }.take(12).map { it.first }.sorted()
+    var best: FrameRect?=null
+    var score=0
+    for (l in rails) for (r in rails) {
+      val span = (r-l).toDouble()/f.width
+      if (span !in .105.. .29 || rows.none { it.rect.cx*f.width in l.toDouble()..r.toDouble() }) continue
+      var first=-1; var last=-1; var both=0
+      for (y in sy until f.height step sy) {
+        val a=f.light(l+sx,y)-f.light(l-sx,y)
+        val b=f.light(r-sx,y)-f.light(r+sx,y)
+        if (abs(a)<20 || abs(b)<20 || a*b<=0) continue
+        if (first<0) first=y
+        last=y; both++
+      }
+      val h=last-first+sy
+      if (h < f.height*.36 || h > f.height*.97 || (r-l).toDouble()/h !in .32.. .74 ||
+          both*sy < h*.52 || first<sy || last+sy>=f.height) continue
+      val p=FrameRect(l.toDouble()/f.width,first.toDouble()/f.height,span,h.toDouble()/f.height)
+      val group=rows.filter { inside(it.rect,p) }
+      if (group.isEmpty()) continue
+      fun cap(y: Int) = (1..9).count { j ->
+        val x=l+(r-l)*j/10
+        abs(f.light(x,y+sy*2)-f.light(x,y-sy*2))>=20
+      }>=5
+      val ends=(if (cap(first)) 1 else 0)+(if (cap(last)) 1 else 0)
+      val retained=previous!=null && p.overlap(previous)>.78 && p.distance(previous)<.055
+      if (!retained && (ends==0 || (ends<2 && group.size<2))) continue
+      val weight=both+group.size*4+ends*8+if(retained) 20 else 0
+      if (weight>score) { best=p;score=weight }
+    }
+    return best
+  }
+
+  fun anchor(panel: FrameRect, local: FrameRect) =
+    FrameRect(panel.x,panel.y+local.y*panel.h,panel.w,local.h*panel.h)
+
+  // Tizen 3.3.2 interprets phone=true as applying to every block. For mixed
+  // frames preposition only phone rows and preserve normal HUD coordinates.
+  fun beside(panel: FrameRect, local: FrameRect): FrameRect {
+    val left=panel.cx>=.5
+    val width=minOf(.32, (if(left) panel.x else 1-panel.right)-.019)
+    val x=if(left) panel.x-width-.016 else panel.right+.016
+    return anchor(panel,local).copy(x=x,w=width)
+  }
+}

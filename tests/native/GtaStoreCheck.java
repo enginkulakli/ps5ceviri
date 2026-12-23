@@ -14,7 +14,9 @@ public final class GtaStoreCheck {
     Class<?> cls = store.getClass(), stats = session.getClass();
     String hit = (String) cls.getMethod("find",String.class).invoke(store,en);
     if (hit != null) {
-      stats.getMethod("hit").invoke(session);
+      Object result=cls.getMethod("lookup",String.class).invoke(store,en);
+      String kind=(String)result.getClass().getMethod("getKind").invoke(result);
+      stats.getMethod(kind.equals("learned")?"learnedHit":"hit").invoke(session);
       return hit;
     }
     requests++;
@@ -25,6 +27,7 @@ public final class GtaStoreCheck {
     conn.setConnectTimeout(5000);
     conn.setReadTimeout(5000);
     try(OutputStream out=conn.getOutputStream()){out.write(body);}
+    stats.getMethod("request",Boolean.TYPE,Integer.TYPE).invoke(session,false,1);
     require(conn.getResponseCode()==200);
     String response;
     try (Scanner sc=new Scanner(conn.getInputStream(),"UTF-8")) { response=sc.useDelimiter("\\A").next(); }
@@ -43,10 +46,24 @@ public final class GtaStoreCheck {
         while((n=in.read(buf))!=-1) out.write(buf,0,n);
       }
     }
+    try(ZipFile apk=new ZipFile(args[1])) {
+      for (String name : new String[]{"gta28.gz","gta28.bits"}) {
+        try(InputStream raw=apk.getInputStream(apk.getEntry("assets/"+name));
+            InputStream in=name.endsWith(".gz")?new GZIPInputStream(raw):raw;
+            FileOutputStream out=new FileOutputStream(new File(args[0],name.replace(".gz",".sqlite")))) {
+          byte[] buffer=new byte[65536]; int n;
+          while((n=in.read(buffer))!=-1)out.write(buffer,0,n);
+        }
+      }
+    }
     Class<?> cls=Class.forName(PKG+"GtaStore"), stats=Class.forName(PKG+"GtaSession");
     Constructor<?> ctor=cls.getConstructor(File.class,File.class);
     Object store=ctor.newInstance(base,extra), session=stats.getConstructor().newInstance();
     Method counts=cls.getMethod("counts"), find=cls.getMethod("find",String.class);
+    require("Sanırım lüks bir sahil evi.".equals(find.invoke(store,"Think it's a fancy waterfront one.")));
+    require("Tamam, ev Vela Rota Drive üzerinde.".equals(find.invoke(store,"Alright, the house's off Vela Rota Drive.")));
+    require("Lucia: Skoru ben tutacağım. Hiç baskı yok.".equals(find.invoke(store,"Lucia: I'll keep score. No pressure.")));
+    require("Bunu halledebilir misin?".equals(find.invoke(store,"You got this?")));
     JSONObject start=new JSONObject((String)counts.invoke(store));
     require(start.getInt("base")==115891 && start.getInt("added")==0);
     String known="Signal is beeping near this fishing spot.", novel="The crimson lighthouse test 82749 is ready.";
@@ -61,6 +78,7 @@ public final class GtaStoreCheck {
     JSONObject live=new JSONObject((String)stats.getMethod("snapshot").invoke(session));
     require(end.getInt("added")==1 && end.getInt("total")==115892);
     require(live.getInt("hits")==2 && live.getInt("online")==1 && live.getInt("added")==1);
+    require(live.getInt("baseHits")==1 && live.getInt("learnedHits")==1 && live.getInt("http")==1);
     long[] ns=new long[1000];
     for(int i=0;i<ns.length;i++){
       long t=System.nanoTime();

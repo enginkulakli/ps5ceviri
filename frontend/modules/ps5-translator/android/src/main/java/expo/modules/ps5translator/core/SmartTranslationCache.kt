@@ -58,7 +58,7 @@ internal class SmartTranslationCache(
     }
     val primaryKey = "${context.key}|$canonical"
     entries[primaryKey]?.let { hit ->
-      if (SmartTextMatcher.areEquivalent(hit.source, rawSource)) {
+      if (hit.source == rawSource || SmartTextMatcher.areEquivalent(hit.source, rawSource)) {
         hits++
         canonicalHits++
         return hit.translated
@@ -67,34 +67,13 @@ internal class SmartTranslationCache(
 
     val skeleton = SmartTextMatcher.ocrSkeleton(rawSource)
     val skelBucket = skeletonIndex["${context.key}|$skeleton"]
-    if (skelBucket != null) {
-      for (candidateKey in skelBucket) {
-        val candidate = entries[candidateKey] ?: continue
-        if (SmartTextMatcher.areEquivalent(candidate.source, rawSource)) {
-          hits++
-          fuzzyHits++
-          return candidate.translated
-        }
-      }
-    }
-
-    // Bounded tail scan of the most recent entries in the same context for single-char OCR typos.
-    if (canonical.length >= 12) {
-      val snapshot = entries.values.toList()
-      var inspected = 0
-      for (i in snapshot.lastIndex downTo 0) {
-        val candidate = snapshot[i]
-        if (candidate.contextKey != context.key) continue
-        if (++inspected > 32) break
-        if (kotlin.math.abs(candidate.canonical.length - canonical.length) > 5) continue
-        if (SmartTextMatcher.areEquivalent(candidate.source, rawSource)) {
-          // Promote accessed entry in LRU order.
-          entries["${candidate.contextKey}|${candidate.canonical}"]
-          hits++
-          fuzzyHits++
-          return candidate.translated
-        }
-      }
+    // The index is only a candidate selector. Never return a first hit
+    // from a colliding bucket or scan the entire LRU on a miss.
+    val candidate = skelBucket?.singleOrNull()?.let { entries[it] }
+    if (candidate != null && SmartTextMatcher.areEquivalent(candidate.source,rawSource)) {
+      hits++
+      fuzzyHits++
+      return candidate.translated
     }
 
     misses++

@@ -16,7 +16,11 @@ internal fun memoryText(value: String) = cleanOcr(value)
 internal object SmartOcr {
   private data class Paragraph(val block: DetectedText, val last: OcrLine)
 
-  fun group(lines: List<OcrLine>, rejected: ((OcrLine, String) -> Unit)? = null): List<DetectedText> {
+  fun group(lines: List<OcrLine>, rejected: ((OcrLine, String) -> Unit)? = null): List<DetectedText> =
+    groupRows(lines,rejected,false)
+
+  fun chatRows(lines: List<OcrLine>) = groupRows(lines,null,true)
+  private fun groupRows(lines: List<OcrLine>, rejected: ((OcrLine,String)->Unit)?, chat: Boolean): List<DetectedText> {
     val normalized = lines.take(160).mapNotNull { line ->
       cleanLine(line).also { if (it == null) rejected?.invoke(line, "hud_or_noise") }
     }.sortedBy { it.rect.y }
@@ -47,7 +51,11 @@ internal object SmartOcr {
         val continuation = previous.text.count { it == ' ' } >= 2 &&
           previous.text.last() !in ".!?:…" && (line.text.first().isLowerCase() || previous.text.endsWith('-'))
         val sentenceBoundary = previous.text.last() in ".!?:…" && line.text.first().isUpperCase()
-        val wrapGap = if (sameBlock && !sentenceBoundary) .52 else .32
+        val wrapGap = when {
+          chat && sameBlock && abs(previous.rect.x-line.rect.x)<.012 && previous.rect.w>.38 -> .64
+          sameBlock && !sentenceBoundary -> .52
+          else -> .32
+        }
         aligned && gap in -.004..(lineHeight * wrapGap) &&
           (sameBlock || continuation) && block.text.length + line.text.length <= 420
       }.minByOrNull { abs(paragraphs[it].last.rect.bottom - line.rect.y) }

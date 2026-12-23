@@ -14,6 +14,10 @@ import expo.modules.ps5translator.core.DetectedText
 import expo.modules.ps5translator.core.FrameRect
 import expo.modules.ps5translator.core.GtaPhoneDetector
 import expo.modules.ps5translator.core.GtaPhoneGate
+import expo.modules.ps5translator.core.ScreenChat
+import expo.modules.ps5translator.core.VehiclePlate
+import expo.modules.ps5translator.core.overlap
+import expo.modules.ps5translator.core.GtaMatch
 import expo.modules.ps5translator.core.GameGlossary
 import expo.modules.ps5translator.core.GameDialogue
 import expo.modules.ps5translator.core.OverlayBox
@@ -61,16 +65,35 @@ internal class RemoteSubtitlePipeline(
   private val gtaArchive = GtaArchive.get(context.applicationContext, archive.lookups)
 
   private val session = GtaArchive.beginSession()
-  private data class LocalResult(val text: String, val gta: Boolean)
-  private fun lookupDialogue(key: ArchiveKey, policy: ArchivePolicy): LocalResult? {
-    gtaArchive.find(key.source)?.let { return LocalResult(it, true) }
-    // Personal history must not mask a GTA miss in Google mode.
-    if (key.engine == "google_cloud") return null
-    return archive.lookup(key, policy)?.let { LocalResult(it, false) }
+  private data class LocalResult(val text: String, val learned: Boolean)
+  private fun lookupDialogue(key: ArchiveKey, ticket: Int): LocalResult? {
+    val match = gtaArchive.lookup(key.source)
+    if (session.tracing) session.event("SQL_"+match.kind,ticket)
+    return match.text?.let { LocalResult(it, match.kind=="learned") }
   }
 
-  private fun learn(source: String, text: String) {
-    session.translated()
+  private var ticket = 0
+  private val observations = HashSet<String>()
+  private val lowConfidence = LinkedHashSet<String>()
+  private var fallbackPanel: FrameRect? = null
+  private var lastHint: FrameRect? = null
+  private var fallbackSeen = 0L
+
+  private fun checkLearning(text: String, confidence: Float) {
+    if (confidence <= 0 || !confidence.isFinite()) return
+    val key = cleanOcr(text)
+    if (confidence < .58f) {
+      if (lowConfidence.size >= 64) lowConfidence.remove(lowConfidence.first())
+      lowConfidence.add(key)
+    } else lowConfidence.remove(key)
+  }
+
+  private fun learn(source: String, text: String, id: Int) {
+    session.translated(id)
+    if (lowConfidence.any { it.length >= 3 && source.contains(it) }) {
+      session.invalid()
+      return
+    }
     archive.lookups.execute {
       runCatching { gtaArchive.save(source, text, session) }.onFailure {
         session.failed()
@@ -232,13 +255,26 @@ internal class RemoteSubtitlePipeline(
       val bounds = image.cropRect
       val y = image.planes[0]
       val prior = gta.screen
-      gta.observe(gtaDetector.detect(y.buffer, bounds.width(), bounds.height(), y.rowStride,
-        y.pixelStride, bounds.left, bounds.top), now)
+      val hit = gtaDetector.detect(y.buffer, bounds.width(), bounds.height(), y.rowStride,
+        y.pixelStride, bounds.left, bounds.top)
+      lastHint = hit?.takeIf { it.score >= 2 && it.continuity>=80 && (it.edges || it.frame) }?.screen
+      gta.observe(hit, now)
+      if (session.tracing) {
+        val votes = if (hit == null) 0 else (if(hit.frame) 1 else 0) + (if(hit.edges) 2 else 0) +
+          (if(hit.status) 4 else 0) + (if(hit.bubbles) 8 else 0)
+        session.event(gtaDetector.reason,votes,hit?.continuity ?: 0,if (gta.uncertain) 1 else 0,if (gta.screen!=null) 1 else 0)
+      }
       if ((prior == null) != (gta.screen == null)) {
+        session.event(if (prior==null) "PHONE_IN" else "PHONE_OUT",options.mode.ordinal)
         resetRecognition()
         update { it.copy(english = "", turkish = "", ocr = "Görüntü bekleniyor",
           translation = if (modelReady) engineReady() else it.translation) }
       } else if (gta.screen != prior) {
+        if (prior != null && gta.screen?.distance(prior)?.let { it>.10 } == true) {
+          scanEpoch++
+          nextPhoneAudit = 0
+          lastScanAt = 0L
+        }
         reconcile()
       }
     }
@@ -246,6 +282,7 @@ internal class RemoteSubtitlePipeline(
     val frameStarted = System.nanoTime()
     if (phoneMode) { processPhone(image, frameStarted); return }
     val screen = fullScreen
+    val hint = lastHint
     val frame = if (screen) SubtitleRegion(0.0, 0.0, 1.0, 1.0).crop(image)
       else options.region.crop(image, options.exclusions)
     lastScanAt = SystemClock.elapsedRealtime()
@@ -269,7 +306,7 @@ internal class RemoteSubtitlePipeline(
             if (task.isSuccessful) {
               TranslationMetrics.recordDuration("ocr", completedAt - ocrStarted)
               TranslationMetrics.record("ocrDelivery", completedAt)
-              onRecognition(task.result, frame, recognition, frameStarted)
+              onRecognition(task.result, frame, recognition, frameStarted, hint)
             } else update { it.copy(ocr = "OCR kareyi okuyamadı") }
           }
         }
@@ -328,6 +365,7 @@ internal class RemoteSubtitlePipeline(
       if (useSmart) {
         val ctx = smartCacheContext()
         if (reader != null) results += reader.messages(chatLines)
+        session.event("CHAT_OCR",chatLines.size,results.size,if(scan.full) 1 else 0)
         smartPhone.observe(scan, results, SystemClock.elapsedRealtime(), cacheLookup = { smartCache.lookup(ctx, it) })
         val ready = smartPhone.visible()
         val sources = ready.map { it.source }
@@ -370,14 +408,50 @@ internal class RemoteSubtitlePipeline(
     recognize(0)
   }
 
-  private fun onRecognition(result: Text, frame: OcrFrame, recognition: OcrFrame, frameStarted: Long) {
+  private fun onRecognition(result: Text, frame: OcrFrame, recognition: OcrFrame, frameStarted: Long, hint: FrameRect?) {
     val comparison = System.nanoTime()
     val now = SystemClock.elapsedRealtime()
     if (fullScreen) {
       videoWidth = frame.width
       videoHeight = frame.height
       val diagnostic = ScreenOcrDiagnostics.begin(frame.width, frame.height, recognition.width, recognition.height)
-      val detected = screenText(result, recognition.width, recognition.height, diagnostic)
+      val lines = mutableListOf<OcrLine>()
+      screenText(result, recognition.width, recognition.height, diagnostic, chat = lines)
+      val separated = ScreenChat.separate(frame,lines,hint,fallbackPanel)
+      val beforePanel = fallbackPanel
+      if (separated != null) {
+        if (beforePanel==null) session.event("SCREEN_CHAT_START")
+        fallbackSeen = now
+        val next = separated.panel
+        fallbackPanel = beforePanel?.takeIf { it.distance(next)<.009 &&
+          kotlin.math.abs(it.w-next.w)<.014 && kotlin.math.abs(it.h-next.h)<.018 } ?: next
+        val ctx=smartCacheContext()
+        smartPhone.observe(null,separated.messages,now,cacheLookup = {
+          if (smartMode) smartCache.lookup(ctx,it) else cache[memoryText(it)]
+        })
+        session.event("SCREEN_CHAT",lines.size,separated.messages.size,separated.others.size)
+      } else if (beforePanel != null && now-fallbackSeen >= maxOf(850L,scanInterval+100)) {
+        fallbackPanel = null
+        smartPhone.clear()
+        session.event("SCREEN_CHAT_END")
+      }
+      if ((fallbackPanel == null) != (beforePanel == null)) {
+        overlay.clear()
+        smartOverlay.clear()
+        lastLayoutInputs = emptyList()
+        lastLayout = emptyList()
+      }
+      val other = separated?.others ?: lines
+      val remaining = other.filterNot { line ->
+        val inPanel = fallbackPanel?.let { line.rect.overlap(it)>.65 } == true
+        inPanel || rejectPlate(line.text,line.rect,frame)
+      }
+      val rejected = if (diagnostic != null) JSONArray() else null
+      val detected = SmartOcr.group(remaining,rejected?.let { rows ->
+        { line,reason -> rows.put(ScreenOcrDiagnostics.text(line.text,line.rect).put("state",reason)); Unit }
+      })
+      diagnostic?.put("rejected",rejected)
+      session.event("SCREEN_OCR",lines.size,detected.size,remaining.size)
       val luminance = OverlayLuma(frame.nv21, frame.width, frame.height)
       val previous = lastScene
       if (smartMode) {
@@ -415,10 +489,11 @@ internal class RemoteSubtitlePipeline(
         it.put("grouped", grouped).put("tracked", tracked)
         ScreenOcrDiagnostics.record(it)
       }
-      rememberDetections(detected.map { it.text }, frameStarted)
+      rememberDetections(detected.map { it.text } + smartPhone.visible().map { it.source }, frameStarted)
       update { it.copy(ocr = "Tam ekran · ${detected.size} blok", english = detected.joinToString(" · ") { block -> block.text }.take(420)) }
     } else {
-      val reading = subtitleText(result, frame.width, frame.height, now)
+      val reading = subtitleText(result, frame, now)
+      session.event("SUBTITLE_OCR",result.textBlocks.size,reading?.text?.length ?: 0,if(reading?.reliable==true) 1 else 0)
       if (smartMode) {
         val changed = smartTracker.observe(reading?.text.orEmpty(), now, reliable = reading?.reliable == true)
         if (changed) TranslationMetrics.recordDuration("stability", TimeUnit.MILLISECONDS.toNanos(smartTracker.confirmationMs))
@@ -473,9 +548,13 @@ internal class RemoteSubtitlePipeline(
         lines?.put(ScreenOcrDiagnostics.text(line.text, rect)
           .put("confidence", if (confidence.isFinite()) confidence.toDouble() else JSONObject.NULL)
           .put("state", reason ?: "candidate"))
-        if (reason != null || rect == null) null else OcrLine(line.text, rect, group)
+        if (reason != null || rect == null) null else {
+          checkLearning(line.text,confidence)
+          OcrLine(line.text, rect, group)
+        }
       }
     }
+    diagnostic?.put("raw",raw)
     if (chat != null) {
       chat.addAll(candidates)
       return emptyList()
@@ -488,18 +567,40 @@ internal class RemoteSubtitlePipeline(
   }
 
   private fun rememberDetections(sources: List<String>, start: Long) {
+    // Count RAM reuse once per new visible source, not cache probes from render ticks.
     val keys = sources.mapTo(HashSet(), ::memoryText)
+    if (keys == observations) return
+    val ctx=smartCacheContext()
+    observations.retainAll(keys)
+    for (source in sources) {
+      val key=memoryText(source)
+      if (!observations.add(key)) continue
+      if (if (smartMode) smartCache.lookup(ctx,source)!=null else (key in cache || source in cache)) session.ramHit()
+    }
     detectedAt.keys.retainAll(keys)
     for (key in keys) detectedAt.putIfAbsent(key, start)
   }
 
-  private fun subtitleText(result: Text, width: Int, height: Int, now: Long): SubtitleRead? {
+  private fun rejectPlate(text: String, rect: FrameRect, frame: OcrFrame, region: FrameRect? = null): Boolean {
+    if (!VehiclePlate.candidate(text)) return false
+    val drop = VehiclePlate.reject(text,rect,frame,region)
+    if (drop) session.plate() else session.event("PLATE_PASS")
+    return drop
+  }
+
+  private fun subtitleText(result: Text, frame: OcrFrame, now: Long): SubtitleRead? {
+    val width=frame.width
+    val height=frame.height
+    val crop=options.region.let { FrameRect(it.x,it.y,it.width,it.height) }
     val lines = result.textBlocks.flatMap { it.lines }.filter { line ->
       val bounds = line.boundingBox ?: return@filter false
       val text = cleanOcr(line.text)
       if (text.length !in 2..160 || text.count(Char::isLetter) < 2 ||
         (line.confidence > 0 && line.confidence < minConfidence) ||
         bounds.height() < maxOf(7, height / 30)) return@filter false
+      if (rejectPlate(text,FrameRect(bounds.left.toDouble()/width,bounds.top.toDouble()/height,
+        bounds.width().toDouble()/width,bounds.height().toDouble()/height),frame,crop)) return@filter false
+      checkLearning(text,line.confidence)
       val x = bounds.exactCenterX() / width
       if (line.confidence >= .8f && text.count(Char::isLetter) >= 4) return@filter true
       !hud.isStatic(text, x, bounds.exactCenterY() / height, now)
@@ -537,7 +638,7 @@ internal class RemoteSubtitlePipeline(
       translationEpoch++
       cache.clear()
       smartCache.clear()
-      if (phoneMode) {
+      if (phoneMode || fallbackPanel!=null) {
         phone.clearTranslations()
         smartPhone.clearTranslations()
       }
@@ -546,6 +647,7 @@ internal class RemoteSubtitlePipeline(
       inFlight.clear()
     }
     val now = SystemClock.elapsedRealtime()
+    if (fullScreen) fallbackPanel?.let { reconcileScreenChat(now,it); return }
     if (smartMode) {
       when {
         phoneMode -> reconcilePhoneSmart(now)
@@ -575,6 +677,7 @@ internal class RemoteSubtitlePipeline(
         live.minOf { it.ttlMs } + now > tvOverlayExpires)) {
         val sentAt = System.nanoTime()
         val clients = ServerController.core.sendOverlay(OverlayMessage(videoWidth, videoHeight, boxes))
+        session.event("TV_OVERLAY",clients,boxes.size,if(changed) 1 else 0)
         if (changed) rememberRows(boxes) { id -> active.firstOrNull { it.id == id }?.text }
         if (ScreenOcrDiagnostics.enabled) ScreenOcrDiagnostics.published(boxes, clients)
         TranslationMetrics.record("websocket", sentAt)
@@ -625,6 +728,7 @@ internal class RemoteSubtitlePipeline(
       val started = System.nanoTime()
       val boxes = lastLayout.map { it.copy(ttlMs = PhoneScreen.LEASE_MS) }
       val clients = ServerController.core.sendOverlay(OverlayMessage(videoWidth, videoHeight, boxes))
+      session.event("TV_OVERLAY",clients,boxes.size,if(changed) 1 else 0)
       TranslationMetrics.record("websocket", started)
       if (changed) {
         if (clients > 0) visible.filter { item ->
@@ -656,6 +760,7 @@ internal class RemoteSubtitlePipeline(
       val started = System.nanoTime()
       val boxes = lastLayout.map { it.copy(ttlMs = PhoneScreen.LEASE_MS) }
       val clients = ServerController.core.sendOverlay(OverlayMessage(videoWidth, videoHeight, boxes, phone = true))
+      session.event("TV_OVERLAY",clients,boxes.size,if(changed) 1 else 0)
       TranslationMetrics.record("websocket", started)
       if (changed) {
         rememberRows(boxes) { id -> visible.firstOrNull { it.id == id }?.source }
@@ -670,6 +775,53 @@ internal class RemoteSubtitlePipeline(
       tvOverlayExpires = now + PhoneScreen.RENEW_AFTER_MS
     }
     if (lastLayout.isNotEmpty()) scheduleAt(tvOverlayExpires, now)
+  }
+
+  /** Tizen 3.3.2 treats all rows of a phone message as chat. Use its native
+   * side column for pure chat and pre-anchor chat alone in a mixed HUD scene. */
+  private fun reconcileScreenChat(now: Long, panel: FrameRect) {
+    val ctx = smartCacheContext()
+    val smart = smartMode
+    smartPhone.applyCachedTranslations { if (smart) smartCache.lookup(ctx,it) else cache[memoryText(it)] }
+    val visible = smartPhone.visible()
+    val req = smartPhone.translationRequests().map { if(smart) it else it.first to memoryText(it.first) }
+    val external = if (smart) smartOverlay.alive(now,screenTtl).filter(smartOverlay::seenInLatestFrame)
+      .map { it.text to (it.id to it.rect) }
+    else overlay.alive(now,screenTtl).filter(overlay::seenInLatestFrame).map { it.text to (it.id to it.rect) }
+    val others = external.filter { it.second.second.overlap(panel)<.10 }
+    val all = req + others.map { it.first to if (smart) SmartTextMatcher.canonicalKey(it.first) else memoryText(it.first) }
+    if (smart) requestTranslationsSmart(all,now) else requestTranslations(all,now)
+    val normal = others.mapNotNull { (source,item) ->
+      val tr=if(smart) smartCache.lookup(ctx,source) else cache[memoryText(source)]
+      tr?.let { OverlayBox(item.first,it,item.second,0) }
+    }
+    val pure=normal.isEmpty()
+    val rows=visible.mapNotNull { item ->
+      val text=item.translated ?: return@mapNotNull null
+      val rect=if (pure) ScreenChat.anchor(panel,item.rect) else ScreenChat.beside(panel,item.rect)
+      OverlayBox(item.id+1000000L,text,rect,0,if (pure) item.bubble else null)
+    }
+    val inputs=(rows+normal).sortedBy { it.id }
+    val changed=inputs!=lastLayoutInputs || (inputs.isEmpty() && previousOverlay.isNotEmpty())
+    if (changed) {
+      lastLayoutInputs=inputs
+      lastLayout=rows + TvOverlayLayout.arrange(normal,retainUnplaced=true).map { placed ->
+        if (placed.rect.overlap(panel)>.05) normal.first { it.id==placed.id } else placed
+      }
+    }
+    if (changed || (inputs.isNotEmpty() && now >= tvOverlayExpires)) {
+      val boxes=lastLayout.map { it.copy(ttlMs=if(pure) PhoneScreen.LEASE_MS else screenTtl) }
+      val clients=ServerController.core.sendOverlay(OverlayMessage(videoWidth,videoHeight,boxes,phone=pure))
+      session.event("TV_SCREEN_CHAT",clients,rows.size,normal.size,if(changed) 1 else 0)
+      if (changed) {
+        rememberRows(boxes) { id -> visible.firstOrNull { it.id+1000000L==id }?.source
+          ?: others.firstOrNull { it.second.first==id }?.first }
+        previousOverlay=boxes
+        update { state -> state.copy(turkish=boxes.joinToString(" · ") { it.text }.take(420)) }
+      }
+      tvOverlayExpires=now+if(pure) PhoneScreen.RENEW_AFTER_MS else maxOf(100L,screenTtl-scanInterval)
+    }
+    if (inputs.isNotEmpty()) scheduleAt(tvOverlayExpires,now)
   }
 
   private fun reconcileFullscreenSmart(now: Long) {
@@ -693,6 +845,7 @@ internal class RemoteSubtitlePipeline(
         live.minOf { it.ttlMs } + now > tvOverlayExpires)) {
       val sentAt = System.nanoTime()
       val clients = ServerController.core.sendOverlay(OverlayMessage(videoWidth, videoHeight, boxes))
+      session.event("TV_OVERLAY",clients,boxes.size,if(changed) 1 else 0)
       if (changed) rememberRows(boxes) { id -> active.firstOrNull { it.id == id }?.text }
       if (ScreenOcrDiagnostics.enabled) ScreenOcrDiagnostics.published(boxes, clients)
       TranslationMetrics.record("websocket", sentAt)
@@ -751,15 +904,19 @@ internal class RemoteSubtitlePipeline(
     for ((source, dedupKey) in pending.take(inFlight.room)) {
       val normalizedForArchive = memoryText(source)
       val key = ArchiveKey(options.archive.gameId, source, normalizedForArchive, options.engine.key, archiveVersion(source))
-      val policy = options.archive
+      val requestId = ++ticket
       val epoch = translationEpoch
       val attempt = inFlight.start(dedupKey)
+      val retry = retries.isRetry(dedupKey)
+      attempt.ticket = requestId
+      attempt.onSend = { session.request(retry,requestId) }
+      attempt.onCancel = { session.event("CANCEL",requestId,if(attempt.sent) 1 else 0) }
       var lookupSettled = false
       fun continueWith(archived: LocalResult?) {
         if (lookupSettled || closed || epoch != translationEpoch || !inFlight.current(dedupKey, attempt)) return
         lookupSettled = true
         if (archived != null) {
-          if (archived.gta) session.hit()
+          if (archived.learned) session.learnedHit() else session.hit()
           inFlight.finish(dedupKey, attempt)
           smartCache.put(ctx, source, archived.text)
           reconcile()
@@ -767,7 +924,8 @@ internal class RemoteSubtitlePipeline(
         }
         val stillVisible = when (effectiveMode) {
           TranslationMode.PHONE -> smartPhone.visible().any { it.canonicalKey == dedupKey && it.translated == null }
-          TranslationMode.FULLSCREEN -> smartOverlay.alive(SystemClock.elapsedRealtime(), screenTtl)
+          TranslationMode.FULLSCREEN -> (fallbackPanel!=null && smartPhone.translationRequests().any { it.second==dedupKey }) ||
+            smartOverlay.alive(SystemClock.elapsedRealtime(), screenTtl)
             .any { smartOverlay.seenInLatestFrame(it) && it.canonicalKey == dedupKey }
           TranslationMode.SUBTITLE -> {
             val activeSrc = smartTracker.translationSource(SystemClock.elapsedRealtime(), options.ttlMs)
@@ -786,17 +944,12 @@ internal class RemoteSubtitlePipeline(
       archive.lookups.execute {
         if (attempt.cancelled) return@execute
         val lookupStarted = System.nanoTime()
-        val result = runCatching { lookupDialogue(key, policy) }
+        val result = runCatching { lookupDialogue(key, requestId) }
+          .onFailure { session.event("SQL_ERROR",requestId) }
         TranslationMetrics.record("sqlite", lookupStarted)
         handler.post {
           handler.removeCallbacks(deadline)
-          if (result.isFailure && key.engine == "google_cloud") {
-            if (closed || epoch != translationEpoch || lookupSettled || !inFlight.current(dedupKey, attempt)) return@post
-            lookupSettled = true
-            inFlight.finish(dedupKey, attempt)
-            failed[dedupKey] = SystemClock.elapsedRealtime() + 3000
-            update { it.copy(translation = "Yerel arşiv okunamadı. Google Cloud isteği gönderilmedi.") }
-          } else continueWith(result.getOrNull())
+          continueWith(result.getOrNull())
         }
       }
     }
@@ -812,23 +965,21 @@ internal class RemoteSubtitlePipeline(
     val started = System.nanoTime()
     val isCloud = options.engine == EngineId.GOOGLE_CLOUD
     attempt.canRelease = isCloud
-    val revision = archiveRevision
     update { it.copy(translation = "Çevriliyor") }
     provider.translate(TranslationRequest(key.source, glossary, attempt = attempt)).addOnCompleteListener(callbackExecutor) { task ->
       TranslationMetrics.record(if (isCloud) "googlePipeline" else "mlkit", started)
       if (closed || epoch != translationEpoch || !inFlight.current(dedupKey, attempt)) return@addOnCompleteListener
       inFlight.finish(dedupKey, attempt)
       val text = if (task.isSuccessful) task.result.trim().take(1200).takeIf { TranslationQuality.usable(key.source, it, glossary) }.orEmpty() else ""
+      if (text.isBlank()) session.event("NO_RESULT",attempt.ticket)
       if (text.isBlank()) retries.fail(dedupKey, SystemClock.elapsedRealtime(), isCloud)
       else smartCache.put(ctx, key.source, text)
       update { it.copy(translation = if (inFlight.busy) "Çevriliyor" else if (text.isNotEmpty()) engineReady()
         else if (options.engine == EngineId.GOOGLE_CLOUD) task.exception?.message?.take(180) ?: "Google Cloud çevirisi tamamlanamadı."
         else "Çeviri tamamlanamadı") }
-      if (isCloud && attempt.transportAttached && text.isNotEmpty()) learn(key.source, text)
+      if (isCloud && attempt.sent && text.isNotEmpty()) learn(key.source, text, attempt.ticket)
       reconcile()
-      if (!isCloud && text.isNotEmpty()) archive.writes.execute {
-        if (archive.revision.get() == revision) runCatching { archive.store(key, text) }
-      }
+      // Personal archive data remains untouched by Remote Play GTA sessions.
     }
   }
 
@@ -839,6 +990,7 @@ internal class RemoteSubtitlePipeline(
     val started = System.nanoTime()
     if (!server.refresh(shown.text, remaining)) {
       val result = server.send(shown.text, force = true, ttlMs = remaining)
+      session.event("TV_CAPTION",result.clients,result.status.ordinal)
       if (result.status == SendStatus.SENT) {
         detectedAt[shown.source]?.let {
           TranslationMetrics.record("ocrToWebSocket", it)
@@ -868,15 +1020,19 @@ internal class RemoteSubtitlePipeline(
     }
     for ((source, normalized) in pending.take(inFlight.room)) {
       val key = ArchiveKey(options.archive.gameId, source, normalized, options.engine.key, archiveVersion(source))
-      val policy = options.archive
+      val requestId = ++ticket
       val epoch = translationEpoch
       val attempt = inFlight.start(normalized)
+      val retry = retries.isRetry(normalized)
+      attempt.ticket = requestId
+      attempt.onSend = { session.request(retry,requestId) }
+      attempt.onCancel = { session.event("CANCEL",requestId,if(attempt.sent) 1 else 0) }
       var lookupSettled = false
       fun continueWith(archived: LocalResult?) {
         if (lookupSettled || closed || epoch != translationEpoch || !inFlight.current(normalized, attempt)) return
         lookupSettled = true
         if (archived != null) {
-          if (archived.gta) session.hit()
+          if (archived.learned) session.learnedHit() else session.hit()
           inFlight.finish(normalized, attempt)
           cache[normalized] = archived.text
           reconcile()
@@ -884,7 +1040,8 @@ internal class RemoteSubtitlePipeline(
         }
         val stillVisible = when (effectiveMode) {
           TranslationMode.PHONE -> phone.visible().any { it.key == normalized && it.translated == null }
-          TranslationMode.FULLSCREEN -> overlay.alive(SystemClock.elapsedRealtime(), screenTtl)
+          TranslationMode.FULLSCREEN -> (fallbackPanel!=null && smartPhone.translationRequests().any { memoryText(it.first)==normalized }) ||
+            overlay.alive(SystemClock.elapsedRealtime(), screenTtl)
             .any { overlay.seenInLatestFrame(it) && it.normalized == normalized }
           TranslationMode.SUBTITLE -> tracker.translationSource(SystemClock.elapsedRealtime(), options.ttlMs) == normalized
         }
@@ -896,23 +1053,17 @@ internal class RemoteSubtitlePipeline(
         translateLive(key, epoch, attempt)
       }
       val deadline = Runnable { continueWith(null) }
-      // Bypass a slow disk lookup only for the free local engine. A cloud fallback
-      // requires a definite archive miss so an existing entry cannot incur a request.
+      // No new cloud delay: a miss or unreadable archive immediately releases the provider.
       if (options.engine == EngineId.OFFLINE) handler.postDelayed(deadline, 28)
       archive.lookups.execute {
         if (attempt.cancelled) return@execute
         val lookupStarted = System.nanoTime()
-        val result = runCatching { lookupDialogue(key, policy) }
+        val result = runCatching { lookupDialogue(key, requestId) }
+          .onFailure { session.event("SQL_ERROR",requestId) }
         TranslationMetrics.record("sqlite", lookupStarted)
         handler.post {
           handler.removeCallbacks(deadline)
-          if (result.isFailure && key.engine == "google_cloud") {
-            if (closed || epoch != translationEpoch || lookupSettled || !inFlight.current(normalized, attempt)) return@post
-            lookupSettled = true
-            inFlight.finish(normalized, attempt)
-            failed[normalized] = SystemClock.elapsedRealtime() + 3000
-            update { it.copy(translation = "Yerel arşiv okunamadı. Google Cloud isteği gönderilmedi.") }
-          } else continueWith(result.getOrNull())
+          continueWith(result.getOrNull())
         }
       }
     }
@@ -922,35 +1073,38 @@ internal class RemoteSubtitlePipeline(
     val started = System.nanoTime()
     val isCloud = options.engine == EngineId.GOOGLE_CLOUD
     attempt.canRelease = isCloud
-    val revision = archiveRevision
     update { it.copy(translation = "Çevriliyor") }
     provider.translate(TranslationRequest(key.source, glossary, attempt = attempt)).addOnCompleteListener(callbackExecutor) { task ->
       TranslationMetrics.record(if (isCloud) "googlePipeline" else "mlkit", started)
       if (closed || epoch != translationEpoch || !inFlight.current(key.normalized, attempt)) return@addOnCompleteListener
       inFlight.finish(key.normalized, attempt)
       val text = if (task.isSuccessful) task.result.trim().take(1200).takeIf { TranslationQuality.usable(key.source, it, glossary) }.orEmpty() else ""
+      if (text.isBlank()) session.event("NO_RESULT",attempt.ticket)
       if (text.isBlank()) retries.fail(key.normalized, SystemClock.elapsedRealtime(), isCloud)
       else cache[key.normalized] = text
       update { it.copy(translation = if (inFlight.busy) "Çevriliyor" else if (text.isNotEmpty()) engineReady()
         else if (options.engine == EngineId.GOOGLE_CLOUD) task.exception?.message?.take(180) ?: "Google Cloud çevirisi tamamlanamadı."
         else "Çeviri tamamlanamadı") }
-      if (isCloud && attempt.transportAttached && text.isNotEmpty()) learn(key.source, text)
+      if (isCloud && attempt.sent && text.isNotEmpty()) learn(key.source, text, attempt.ticket)
       reconcile()
-      if (!isCloud && text.isNotEmpty()) archive.writes.execute {
-        if (archive.revision.get() == revision) runCatching { archive.store(key, text) }
-      }
+      // Personal archive data remains untouched by Remote Play GTA sessions.
     }
   }
 
   private fun scheduleAt(time: Long, now: Long) { handler.postDelayed(tick, maxOf(1, time - now)) }
 
   fun resetStream() {
+    lastHint = null
     gta.reset()
     resetRecognition()
   }
 
   private fun resetRecognition() {
     scanEpoch++
+    fallbackPanel = null
+    fallbackSeen = 0L
+    observations.clear()
+    lowConfidence.clear()
     retries.clear()
     dialogue = expo.modules.ps5translator.core.DialogueWindow()
     lastChatSources = null

@@ -141,6 +141,7 @@ internal class GoogleCloudProvider(context: Context, private val limits: CloudLi
       check(!closed && attempt?.cancelled != true) { "Çeviri iptal edildi." }
       started = System.nanoTime()
       conn.outputStream.use { it.write(payload) }
+      attempt?.sentBody()
       val code = conn.responseCode
       if (code !in 200..299) error(cloudHttpError(code))
       val parsed = conn.inputStream.use { input ->

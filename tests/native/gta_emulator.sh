@@ -2,7 +2,7 @@
 set -euo pipefail
 [[ "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" == 1 ]]
 tmp=$(mktemp -d)
-em=/data/local/tmp/gta27-$RANDOM
+em=/data/local/tmp/gta28-$RANDOM
 android="$ANDROID_HOME/platforms/android-34/android.jar"
 javac --release 11 -encoding UTF-8 -cp "$android" -d "$tmp" tests/native/GtaStoreCheck.java
 "$ANDROID_HOME/build-tools/35.0.0/d8" --min-api 34 --lib "$android" --output "$tmp/check.jar" "$tmp/GtaStoreCheck.class"

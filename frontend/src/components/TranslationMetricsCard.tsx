@@ -49,7 +49,7 @@ export function TranslationMetricsCard() {
         catch { setDiagnosticError(true); }
       }} />
     {diagnostics ? <>
-      <Text style={styles.detail}>Son üç tam ekran OCR karesi algılanan metinlerle birlikte bellekte tutulur.</Text>
+      <Text style={styles.detail}>Son üç taramanın kutu konumları ve metin uzunlukları bellekte tutulur. Görüntü ve metin saklanmaz.</Text>
       <Button label="OCR tanılamasını paylaş" variant="secondary" onPress={async () => {
         try { await Share.share({ message: await nativeModule!.getScreenOcrDiagnostics() }); setDiagnosticError(false); }
         catch { setDiagnosticError(true); }

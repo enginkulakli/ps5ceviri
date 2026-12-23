@@ -24,7 +24,7 @@ internal object ScreenOcrDiagnostics {
     .put("at", System.currentTimeMillis()).put("width", w).put("height", h)
     .put("ocrWidth", ocrW).put("ocrHeight", ocrH).put("exclusionsApplied", false)
 
-  fun text(value: String, bounds: FrameRect?) = JSONObject().put("text", value).put("bounds", bounds?.let {
+  fun text(value: String, bounds: FrameRect?) = JSONObject().put("characters", value.length).put("bounds", bounds?.let {
     JSONObject().put("x", it.x).put("y", it.y).put("w", it.w).put("h", it.h)
   } ?: JSONObject.NULL)
 

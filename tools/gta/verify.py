@@ -6,6 +6,11 @@ parts=['gta/%02d.bin'%i for i in range(28)]
 if len(sys.argv)>1:
     with zipfile.ZipFile(sys.argv[1]) as z:
         data=b''.join(z.read('assets/'+name) for name in parts)
+        hashes=z.read('assets/gta28.sha').decode().splitlines()
+        extra=gzip.decompress(z.read('assets/gta28.gz'))
+        mask=z.read('assets/gta28.bits')
+        assert hashlib.sha256(extra).hexdigest()==hashes[0]
+        assert len(mask)==393216 and hashlib.sha256(mask).hexdigest()==hashes[1]
         print('compressed asset bytes',sum(z.getinfo('assets/'+name).compress_size for name in parts))
 else:
     data=b''.join((root/name).read_bytes() for name in parts)

@@ -43,6 +43,7 @@ internal class TranslationRetries {
     deadlines.keys.retainAll(keys)
   }
 
+  fun isRetry(key: String) = key in counts
   fun blocked(key: String, now: Long) = (deadlines[key] ?: 0L) > now
   fun next(now: Long) = deadlines.values.filter { it > now && it != Long.MAX_VALUE }.minOrNull()
   fun clear() = retain(emptySet())

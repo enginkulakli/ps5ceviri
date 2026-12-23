@@ -33,3 +33,14 @@ dependencies {
   implementation "com.google.mlkit:text-recognition:16.0.1"
   implementation "com.google.mlkit:translate:17.0.3"
 }
+
+// Regenerate deterministic, read-only search data without mutating the original GTA archive.
+def gtaTools = file("../../../../tools/gta")
+def gtaAssets = layout.buildDirectory.dir("generated/gtaAssets")
+def gtaIndex = tasks.register("generateGtaIndex", Exec) {
+  inputs.files(fileTree("src/main/assets/gta"), new File(gtaTools,"aliases.py"), new File(gtaTools,"timing.tsv"))
+  outputs.dir(gtaAssets)
+  commandLine "python3", new File(gtaTools,"aliases.py"), gtaAssets.get().asFile
+}
+android.sourceSets.main.assets.srcDir(gtaAssets)
+tasks.named("preBuild").configure { dependsOn(gtaIndex) }

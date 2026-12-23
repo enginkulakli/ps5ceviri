@@ -25,6 +25,7 @@ on:
     paths:
       - 'frontend/**'
       - 'tests/native/**'
+      - 'tools/gta/**'
       - 'third_party/chiaki-ng'
       - '.gitmodules'
       - '.github/workflows/android-ocr-build.yml'
@@ -127,6 +128,7 @@ jobs:
           logging=$(find "$compiler" -maxdepth 1 -name 'slf4j-api-*.jar' -print -quit)
           curve=$(find "$cache/org.whispersystems/curve25519-java/0.5.0" -name "*.jar" -print -quit)
           test -f "$curve" && test -f "$socket" && test -f "$stdlib" && test -f "$logging"
+          export FALLBACK_FIXTURE="$RUNNER_TEMP/fallback.json"
           export GTA_FIXTURE="$RUNNER_TEMP/gta.json"
           export CHAT_FIXTURE="$RUNNER_TEMP/chat.json"
           TIZEN_INTEROP_TEST="$GITHUB_WORKSPACE/companion-tv/tests/android-interop.cjs" KOTLIN_COMPILER_DIR="$compiler" NATIVE_TEST_CLASSPATH="$stdlib:$socket:$logging:$curve" bash tests/native/run_core_checks.sh
@@ -137,9 +139,12 @@ jobs:
         run: |
           npm install --prefix "$RUNNER_TEMP/render" --ignore-scripts --no-audit --no-fund playwright-core@1.51.1
           export NODE_PATH="$RUNNER_TEMP/render/node_modules"
-          GTA_FIXTURE="$RUNNER_TEMP/gta.json" node tests/native/gta_tv.cjs
+          GTA_FIXTURE="$RUNNER_TEMP/gta.json" node tests/native/gta_tv.cjs &
+          auto=$!
+          GTA_FIXTURE="$RUNNER_TEMP/fallback.json" node tests/native/gta_tv.cjs
+          wait "$auto"
           (cd companion-tv && node --test tests/*.test.cjs && node tests/render-chat.cjs)
-      - name: Verify ARM64 APK and upgrade signature against build 24
+      - name: Verify ARM64 APK and upgrade signature against build 27
         if: github.ref == 'refs/heads/feature/v4.2.1-smart-bubbles' || github.ref == 'refs/heads/feature/gta-auto-phone'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -147,8 +152,8 @@ jobs:
           set -euo pipefail
           baseline="$RUNNER_TEMP/baseline"
           mkdir -p "$baseline"
-          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17056854269/zip" > "$baseline.zip"
-          echo "c1fb59844db105bdd67ce3aa8983e0b2b53db3caf5f3e788297947e35c6bab54  $baseline.zip" | sha256sum -c -
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17595100330/zip" > "$baseline.zip"
+          echo "99c27f50b5f5f3e90e2b92fd16d64ff6a960e05204f67ed9bce6d4e6ccd3cbfe  $baseline.zip" | sha256sum -c -
           unzip -q "$baseline.zip" -d "$baseline"
           old=$(find "$baseline" -type f -name '*.apk' -print -quit)
           apk=frontend/android/app/build/outputs/apk/release/app-release.apk
@@ -159,7 +164,7 @@ jobs:
             "$tools/apksigner" verify --verbose "$file"
             "$tools/aapt" dump badging "$file" > "$file.badging"
           done
-          echo "86713c6fb61f8971144d0e3dd43090b4528d1e7c912235020ed5c10e52228b24  $old" | sha256sum -c -
+          echo "0dc5e6bcf6125e91921527f57030a1f7add9fa213d45941eca08d0fc26fe0fe6  $old" | sha256sum -c -
           java --class-path "$tools/lib/apksigner.jar" tests/native/VerifyUpgradeSigners.java "$old" "$apk"
           python3 - "$old" "$apk" <<'PYVERIFY'
           import hashlib, pathlib, re, sys, zipfile
@@ -168,8 +173,8 @@ jobs:
               return dict(re.findall(r"(\w+)='([^']*)'", line))
           old, new = sys.argv[1:]
           a, b = metadata(old), metadata(new)
-          assert (a["versionName"], a["versionCode"]) == ("4.3.0", "24"), a
-          assert (b["versionName"], b["versionCode"]) == ("4.3.0", "27"), b
+          assert (a["versionName"], a["versionCode"]) == ("4.3.0", "27"), a
+          assert (b["versionName"], b["versionCode"]) == ("4.3.0", "28"), b
           assert a["name"] == b["name"] == "com.emergent.psaltyazicevirmen.g218pl", "Package changed"
           with zipfile.ZipFile(new) as apk:
               assert {p.split("/")[1] for p in apk.namelist() if p.startswith("lib/") and p.endswith(".so")} == {"arm64-v8a"}
