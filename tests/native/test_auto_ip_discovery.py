@@ -28,6 +28,15 @@ APP_JSON = ROOT / "frontend/app.json"
 WORKFLOW = ROOT / ".github/workflows/android-ocr-build.yml"
 
 
+def with_http_observer(baseline: str) -> str:
+    # The same Unicode count feeds the unchanged reservation and the observer.
+    # Enforce the entire provider body, including the write-before-count order.
+    count = "queries.sumOf { it.codePointCount(0, it.length) }"
+    budget = "TranslationArchive.get(app).reserveCloudUsage("
+    return baseline.replace(budget + count, "val characters = " + count + "\n      " + budget + "characters").replace(
+        "it.write(payload) }", "it.write(payload) }\n      attempt?.sentBody(characters)")
+
+
 def hmac_proof(key_hex: str, role: str, exchange: str) -> str:
     return hmac.new(
         bytes.fromhex(key_hex),
@@ -267,9 +276,7 @@ class AutoIpDiscoveryVerification(unittest.TestCase):
                 return part[:part.index(tail)] if tail else part
             expected = section(baseline)
             if file == "GoogleCloudTranslation.kt":
-                # Only the successful HTTP write gets an observer. Keep all budget,
-                # cancellation, endpoint, header and error handling byte-for-byte.
-                expected = expected.replace("it.write(payload) }", "it.write(payload) }\n      attempt?.sentBody()")
+                expected = with_http_observer(expected)
             self.assertEqual(expected, section(path.read_text()))
 
 
@@ -282,7 +289,7 @@ class AutoIpDiscoveryVerification(unittest.TestCase):
         for path in paths:
             if Path(path).name == "GoogleCloudTranslation.kt":
                 base = subprocess.check_output(["git", "show", "14ab5b0:" + path], cwd=ROOT, text=True)
-                expected = base.replace("it.write(payload) }", "it.write(payload) }\n      attempt?.sentBody()")
+                expected = with_http_observer(base)
                 self.assertEqual(expected, (ROOT/path).read_text())
                 continue
             self.assertNotIn(Path(path).name, {

@@ -67,7 +67,9 @@ def build(out):
         entries = {}
         ambiguous = set()
         speakers = defaultdict(set)
+        sources = []
         def add(s,t,kind):
+            sources.append((s,t))
             k=key(s)
             if k in entries and entries[k][0]!=t: ambiguous.add(k)
             else: entries.setdefault(k,(t,kind))
@@ -101,8 +103,19 @@ def build(out):
                 bare=k[:-1]
                 if bare not in entries and bare not in ambiguous and not any(c.isdigit() for c in bare):
                     entries[bare]=(t,'missing_question')
-        # No automatic resolution for two different translations of the same key.
-        for k in ambiguous: entries.pop(k,None)
+        # A real question can lose its last mark in OCR and land on a
+        # statement with a different translation. Reject that derived key,
+        # also for a dropped comma or apostrophe. Exact originals still win.
+        for src,tgt in sources:
+            s = normalize(src)
+            for variant in (s.rstrip('.,!?…'), s.replace("'", "", 1), s.replace(",", "", 1)):
+                if s == variant: continue
+                k = key(variant)
+                if k in entries and entries[k][0] != tgt:
+                    ambiguous.add(k)
+        # Keep a negative entry to prevent a subsequent fuzzy lookup from
+        # resurrecting an ambiguous key.
+        for k in ambiguous: entries[k]=('', 'conflict')
         side = Path(tmp)/'index.db'
         db=sqlite3.connect(side)
         db.execute('CREATE TABLE aliases(en TEXT PRIMARY KEY,tr TEXT NOT NULL,kind TEXT NOT NULL,names TEXT NOT NULL) WITHOUT ROWID')
@@ -123,9 +136,9 @@ def build(out):
             mark(' '.join(s.lower().replace('’',"'").replace('‘',"'").replace('l','i').replace('rn','m').split()).rstrip('.,!?'),2)
         for k in entries: mark(k,1)
         payload=side.read_bytes()
-        (out/'gta28.gz').write_bytes(gzip.compress(payload,compresslevel=6,mtime=0))
+        (out/'gta28.bin').write_bytes(gzip.compress(payload,compresslevel=6,mtime=0))
         (out/'gta28.bits').write_bytes(bits)
         (out/'gta28.sha').write_text(hashlib.sha256(payload).hexdigest()+'\n'+hashlib.sha256(bits).hexdigest())
-        print('Index bytes',len(payload),'packed',(out/'gta28.gz').stat().st_size)
+        print('Index bytes',len(payload),'packed',(out/'gta28.bin').stat().st_size)
 
 if __name__ == '__main__': build(Path(sys.argv[1]))

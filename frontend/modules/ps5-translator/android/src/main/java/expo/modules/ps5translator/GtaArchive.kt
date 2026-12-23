@@ -42,7 +42,7 @@ internal class GtaArchive private constructor(private val app: Context) {
       if (out.exists() && marker.exists() && marker.readText() == hashes[n] &&
         (n != 1 || out.length() == 393216L)) continue
       val tmp = File(dir,"$name.part")
-      val stream = if (n == 0) GZIPInputStream(app.assets.open("gta28.gz"),65536)
+      val stream = if (n == 0) GZIPInputStream(app.assets.open("gta28.bin"),65536)
                    else app.assets.open("gta28.bits")
       val hash = MessageDigest.getInstance("SHA-256")
       java.security.DigestInputStream(stream,hash).use { input ->
@@ -189,6 +189,7 @@ internal class GtaStore @JvmOverloads constructor(base: File, extra: File, index
     if (!possible(key,1)) return null
     index.rawQuery("SELECT tr,kind,names FROM aliases WHERE en=?", arrayOf(key)).use {
       if (!it.moveToFirst()) return null
+      if (it.getString(1)=="conflict") return GtaResult(null,"conflict")
       if (name != null && name.lowercase() !in it.getString(2).split('|')) return null
       if (it.getString(1)=="missing_question" && !raw.last().isLetter()) return null
       val tr = it.getString(0)
@@ -234,7 +235,9 @@ internal class GtaStore @JvmOverloads constructor(base: File, extra: File, index
   @JvmOverloads fun save(raw: String, tr: String, session: GtaSession, ticket: Int = 0) {
     val source = cleanOcr(raw)
     if (!GtaMatch.learnable(source,tr)) { session.invalid(); return }
-    if (find(source) != null) { session.event("ALREADY_KNOWN",ticket); return }
+    val prior = lookup(source)
+    if (prior.text != null) { session.event("ALREADY_KNOWN",ticket); return }
+    if (prior.kind == "conflict") { session.invalid(); return }
     insert.bindString(1,source)
     insert.bindString(2,tr)
     if (insert.executeInsert() != -1L) { hasLearned = true; session.inserted(ticket) }

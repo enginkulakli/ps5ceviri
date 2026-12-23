@@ -73,10 +73,10 @@ public final class GtaStoreCheck {
     }
     boolean baseline="27".equals(args[2]);
     if (!baseline) try(ZipFile apk=new ZipFile(args[1])) {
-      for (String name : new String[]{"gta28.gz","gta28.bits"}) {
+      for (String name : new String[]{"gta28.bin","gta28.bits"}) {
         try(InputStream raw=apk.getInputStream(apk.getEntry("assets/"+name));
-            InputStream in=name.endsWith(".gz")?new GZIPInputStream(raw):raw;
-            FileOutputStream out=new FileOutputStream(new File(args[0],name.replace(".gz",".sqlite")))) {
+            InputStream in=name.endsWith(".bin")?new GZIPInputStream(raw):raw;
+            FileOutputStream out=new FileOutputStream(new File(args[0],name.replace(".bin",".sqlite")))) {
           byte[] buffer=new byte[65536]; int n;
           while((n=in.read(buffer))!=-1)out.write(buffer,0,n);
         }
@@ -101,6 +101,10 @@ public final class GtaStoreCheck {
     require("Tamam, ev Vela Rota Drive üzerinde.".equals(find.invoke(store,"Alright, the house's off Vela Rota Drive.")));
     require("Lucia: Skoru ben tutacağım. Hiç baskı yok.".equals(find.invoke(store,"Lucia: I'll keep score. No pressure.")));
     require("Bunu halledebilir misin?".equals(find.invoke(store,"You got this?")));
+    for (String ambiguous : new String[]{"You got it", "Stick to the plan", "Workin on it!", "You want the vault"}) {
+      require(find.invoke(store,ambiguous)==null);
+    }
+    require("Anladın mı?".equals(find.invoke(store,"You got it?")));
     JSONObject start=new JSONObject((String)counts.invoke(store));
     require(start.getInt("base")==115891 && start.getInt("added")==0);
     String known="Signal is beeping near this fishing spot.", novel="The crimson lighthouse test 82749 is ready.";

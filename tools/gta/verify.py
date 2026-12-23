@@ -7,7 +7,7 @@ if len(sys.argv)>1:
     with zipfile.ZipFile(sys.argv[1]) as z:
         data=b''.join(z.read('assets/'+name) for name in parts)
         hashes=z.read('assets/gta28.sha').decode().splitlines()
-        extra=gzip.decompress(z.read('assets/gta28.gz'))
+        extra=gzip.decompress(z.read('assets/gta28.bin'))
         mask=z.read('assets/gta28.bits')
         assert hashlib.sha256(extra).hexdigest()==hashes[0]
         assert len(mask)==393216 and hashlib.sha256(mask).hexdigest()==hashes[1]
