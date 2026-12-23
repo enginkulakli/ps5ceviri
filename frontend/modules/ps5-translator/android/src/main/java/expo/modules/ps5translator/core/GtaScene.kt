@@ -29,6 +29,14 @@ internal object VehiclePlate {
     if (cx !in .15.. .85 || cy !in .37.. .91 || box.w*(region?.w ?: 1.0) !in .018.. .158 ||
         h < 5 || h > frame.height*(if (region==null) .064 else .064/region.h) ||
         w.toDouble()/h !in 1.85..6.9 || x-w/2 < 2 || y < h || y+h >= frame.height) return false
+    val serial = text.any(Char::isDigit) && text.any(Char::isLetter)
+    // Shaded plates often have a colored emblem and two short runs of
+    // characters. Require a centered driving view and support on all four
+    // sides before allowing a lower, local contrast threshold.
+    if (serial && text.count(Char::isLetterOrDigit) >= 5 &&
+        cx in .28.. .72 && cy in .47.. .90 && w.toDouble()/h in 2.25..6.5 &&
+        x-w/2-h >= 0 && x+w/2+h < frame.width && y-h*17/10 >= 0 && y+h*17/10 < frame.height &&
+        printedPanel(frame,x,y,w,h)) return true
     val top = y-h/2
     val bottom = y+h/2
     // Flat background above and below the printed code, with repeated ink strokes.
@@ -54,8 +62,48 @@ internal object VehiclePlate {
             (h/3..h*2).any { abs(frame.light(edge+dir*it,yy)-bg)>38 }) bounded++
       }
     }
-    val serial = text.any(Char::isDigit) && text.any(Char::isLetter)
-    return bounded >= 8 && (serial || (bounded == 10 && vertical == 13 && cx in .32.. .68 && cy in .48.. .84))
+    return bounded >= 8 && (serial || (bounded == 10 && vertical == 13 && cx in .32.. .68 && cy in .48.. .84)) &&
+      strokes(frame,x,y,w,h,bg,0,40)
+  }
+
+  private fun printedPanel(frame: OcrFrame, x: Int, y: Int, w: Int, h: Int): Boolean {
+    fun band(radius: Int) = IntArray(18) { i ->
+      frame.light(x+(i%9-4)*w/10,y+(if (i<9) -radius else radius))
+    }.also { it.sort() }
+    val inner = band(h*7/10)
+    val outside = band(h*17/10)[9]
+    val sign = if (inner[9]>outside) 1 else -1
+    val paper = if (sign==1) inner[12] else inner[5]
+    for (dir in -1..1 step 2) {
+      if ((-4..4).count { j ->
+        sign*(paper-frame.light(x+j*w/10,y+dir*(h*17/10)))>=19
+      } < 6) return false
+      val edge = x+dir*(w/2)
+      val side = IntArray(5) { j -> frame.light(edge+dir*h,y+(j-2)*h/6) }.also { it.sort() }[2]
+      if (sign*(paper-side)<16 || (-2..2).count { j ->
+        (0..h*7/10).any { step ->
+          sign*(frame.light(edge+dir*step,y+j*h/6)-side)>=17
+        }
+      } < 3) return false
+    }
+    return strokes(frame,x,y,w,h,paper,sign,maxOf(13,abs(paper-outside)/4))
+  }
+
+  // Require repeated horizontal ink transitions on at least two scanlines.
+  private fun strokes(frame: OcrFrame, x: Int, y: Int, w: Int, h: Int, paper: Int, sign: Int, threshold: Int): Boolean {
+    var supported = 0
+    for (j in -1..1) {
+      var ink = false
+      var runs = 0
+      for (k in -w/2..w/2) {
+        val delta = paper-frame.light(x+k,y+j*h/4)
+        val next = (if (sign==0) abs(delta) else sign*delta)>threshold
+        if (next && !ink) runs++
+        ink = next
+      }
+      if (runs>=3 && ++supported>=2) return true
+    }
+    return false
   }
 }
 

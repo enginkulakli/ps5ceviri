@@ -2,7 +2,7 @@ import expo.modules.ps5translator.core.*
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-// All inputs here are synthetic; scene replay and device measurements are reported separately.
+// Synthetic cases and sparse luma readings from ten screenshots. No device OCR.
 private fun fullFrame(x0: Int, count: Int, reverse: Boolean = false): ScreenChat.Result? {
   val bytes = ByteArray(1280*720) { 111 }
   val rows=mutableListOf<OcrLine>()
@@ -36,7 +36,43 @@ private fun plate(frame: OcrFrame, x: Int, y: Int, w: Int, h: Int, angle: Double
   return VehiclePlate.reject(serial,FrameRect((x-w/2)/1280.0,(y-h/2)/720.0,w/1280.0,h/720.0),frame)
 }
 
+// Probe coordinates are unsigned byte pairs offset by 128 from the
+// annotated center. Only measured Y samples are used, with a proxy serial.
+// 1..99 development, 100..999 additional frames, >=1000 background controls.
+private fun measuredPlates() {
+  val positions = mutableMapOf<Int,List<Int>>()
+  val totals = IntArray(3)
+  val matches = IntArray(3)
+  for (line in java.io.File("tests/native/plate-probes.txt").readLines()) {
+    val fields = line.split(" ")
+    if (fields.first()=="probes") {
+      positions[fields[1].toInt()] = fields[2].chunked(4).map { it.toInt(16) }
+      continue
+    }
+    val nums = fields.take(8).map { it.toInt() }
+    val group = when { nums[0]>=1000 -> 2; nums[0]>=100 -> 1; else -> 0 }
+    val width=nums[1]; val height=nums[2]; val x=nums[3]; val y=nums[4]
+    val w=nums[5]; val h=nums[6]
+    val samples = fields.last().chunked(2)
+    val coords = positions.getValue(nums[7])
+    check(samples.size==coords.size)
+    val pixels = ByteArray(width*height) { 127 }
+    for ((j,coord) in coords.withIndex()) {
+      pixels[(y+(coord and 255)-128)*width+x+(coord shr 8)-128]=samples[j].toInt(16).toByte()
+    }
+    val rect=FrameRect((x-w*.5)/width,(y-h*.5)/height,w.toDouble()/width,h.toDouble()/height)
+    val frame=OcrFrame(pixels,width,height)
+    totals[group]++
+    if (VehiclePlate.reject("HRP R89",rect,frame)) matches[group]++
+    for (label in listOf("GATE 24","Exit 51","LEVEL42","M7","Wait for me!"))
+      check(!VehiclePlate.reject(label,rect,frame))
+  }
+  println("28: measured luma matching ${matches.toList()} / ${totals.toList()} (development, additional, background)")
+  check(totals.toList()==listOf(5,5,30) && matches[0]==5 && matches[1]>=3 && matches[2]==0)
+}
+
 fun main() {
+  measuredPlates()
   val cache=SmartTranslationCache()
   val ctx=TranslationCacheContext()
   val guards=listOf("You got this!" to "You got this?", "Shoot the driver." to "Shoot the diver.",
