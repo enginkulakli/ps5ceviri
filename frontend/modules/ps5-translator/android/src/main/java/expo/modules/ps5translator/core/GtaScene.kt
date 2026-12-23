@@ -203,10 +203,29 @@ internal object ScreenChat {
 
   // Tizen 3.3.2 interprets phone=true as applying to every block. For mixed
   // frames preposition only phone rows and preserve normal HUD coordinates.
-  fun beside(panel: FrameRect, local: FrameRect): FrameRect {
-    val left=panel.cx>=.5
-    val width=minOf(.32, (if(left) panel.x else 1-panel.right)-.019)
+  fun beside(panel: FrameRect, local: FrameRect, left: Boolean = panel.cx>=.5,
+             preferred: Double = .32): FrameRect {
+    val width=minOf(preferred,(if(left) panel.x else 1-panel.right)-.026)
     val x=if(left) panel.x-width-.016 else panel.right+.016
     return anchor(panel,local).copy(x=x,w=width)
+  }
+
+  // The general TV renderer wraps long Turkish rows and nudges the next
+  // label down. Reserve the estimated 720p height. Use the opposite side
+  // only when a collision is likely and there is room for the TV minimum.
+  fun mixed(panel: FrameRect, local: List<OverlayBox>): List<OverlayBox> {
+    val bottom = DoubleArray(2)
+    val room = doubleArrayOf(panel.x,1-panel.right)
+    val primary = if (panel.cx>=.5) 0 else 1
+    return local.sortedBy { it.rect.y }.map { box ->
+      val y = panel.y + box.rect.y*panel.h
+      val other = 1-primary
+      val lane = if (y<bottom[primary] && y>=bottom[other] && room[other]>=.30) other else primary
+      val r = beside(panel,box.rect,lane==0,if (box.text.length>50) .414 else .32)
+      val charsPerLine = maxOf(1,(r.w*1280/14).toInt()-2)
+      val count = (box.text.length+charsPerLine-1)/charsPerLine
+      bottom[lane] = y+maxOf(r.h,.014+.042*count)
+      box.copy(rect=r,bubble=null)
+    }
   }
 }

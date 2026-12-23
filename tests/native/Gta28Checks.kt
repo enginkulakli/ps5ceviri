@@ -173,6 +173,17 @@ fun main() {
     if(n==5 && !reverse) messages.add(OverlayMessage(1280,720,before,phone=true).encode())
   }
   System.getenv("FALLBACK_FIXTURE")?.let { java.io.File(it).writeText(messages.joinToString(",","[","]")) }
+  // Three rows and an independent subtitle, based on the 11.5 s recording.
+  val panel=FrameRect(.47414,.19157,.17026,.59138)
+  val tops=listOf(.52874,.60728,.70498)
+  val body=listOf("O evi hurdaya çıkarmak zorunda kalacağıma inanamıyorum. Luciaaa!?!?!?",
+    "Uzak dur Mami! M7'ye bulaşmak istemezsin.","Mami, burası yıkılmaya mahkum. Kimse burada yaşamak istemez.")
+  val local=body.mapIndexed { i,str -> OverlayBox(i+1L,str,FrameRect(.1,(tops[i]-panel.y)/panel.h,.7,.07),14000) }
+  val placed=ScreenChat.mixed(panel,local)
+  check(placed.map { it.rect.x<panel.x }==listOf(true,false,true))
+  for((i,b) in placed.withIndex()) check(b.rect.overlap(panel)==0.0 && abs(b.rect.y-tops[i])<.0001)
+  val hud=TvOverlayLayout.arrange(listOf(OverlayBox(100,"Ne kadar yer kaplıyor!",FrameRect(.35,.80,.15,.02),14000)),retainUnplaced=true)
+  System.getenv("FALLBACK_FIXTURE")?.let { java.io.File(it+".mixed").writeText(OverlayMessage(1280,720,placed+hud).encode()) }
   val frame=OcrFrame(ByteArray(1280*720),1280,720)
   check(ScreenChat.separate(frame,listOf(OcrLine("Garage door",FrameRect(.4,.52,.18,.02),0)),null,null)==null)
   var plates=0; var caught=0; var controls=0; var falseDrops=0

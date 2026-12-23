@@ -13,6 +13,27 @@ const assert = require("node:assert/strict");
     const root = "companion-tv/Ps5AltyaziTV/";
     await page.addStyleTag({path:root + "css/style.css"});
     await page.addScriptTag({path:root + "js/text-overlay.js"});
+    const mixed = process.env.GTA_FIXTURE + ".mixed";
+    if (fs.existsSync(mixed)) {
+      const data = JSON.parse(fs.readFileSync(mixed,"utf8"));
+      for (const width of [1920,1280]) {
+        await page.setViewportSize({width,height:width*9/16});
+        await page.evaluate(message => {
+          const layer=document.getElementById("textOverlay");
+          const overlay=new window.Ps5TextOverlay(layer,window);
+          if (!overlay.update(message) || layer.children.length!==4) throw Error("mixed overlay");
+          for (const [i,b] of message.blocks.slice(0,3).entries()) {
+            const el=layer.children[i], r=el.getBoundingClientRect();
+            const gap=Math.max(.47414*innerWidth-r.right,r.left-.64440*innerWidth);
+            if (gap<0 || gap>innerWidth*.1 || Math.abs(r.top-b.y*innerHeight)>1 ||
+                el.textContent!==b.text || el.scrollHeight>el.clientHeight || el.scrollWidth>el.clientWidth)
+              throw Error(JSON.stringify({i,gap,rect:r.toJSON(),b}));
+          }
+          overlay.clear();
+        }, data);
+        console.log("GTA mixed chat + HUD aligned at width",width);
+      }
+    }
     const result = await page.evaluate(async ([first,moved]) => {
       const layer = document.getElementById("textOverlay");
       const overlay = new window.Ps5TextOverlay(layer, window);

@@ -96,6 +96,7 @@ internal class RemoteSubtitlePipeline(
   private val lowConfidence = LinkedHashSet<String>()
   private var fallbackPanel: FrameRect? = null
   private var lastHint: FrameRect? = null
+  private var lastScreenChatPanel: FrameRect? = null
   private var fallbackSeen = 0L
 
   private fun checkLearning(text: String, confidence: Float) {
@@ -821,14 +822,17 @@ internal class RemoteSubtitlePipeline(
     val pure=normal.isEmpty()
     val rows=visible.mapNotNull { item ->
       val text=item.translated ?: return@mapNotNull null
-      val rect=if (pure) ScreenChat.anchor(panel,item.rect) else ScreenChat.beside(panel,item.rect)
+      val rect=if (pure) ScreenChat.anchor(panel,item.rect) else item.rect
       OverlayBox(item.id+1000000L,text,rect,0,if (pure) item.bubble else null)
     }
     val inputs=(rows+normal).sortedBy { it.id }
-    val changed=inputs!=lastLayoutInputs || (inputs.isEmpty() && previousOverlay.isNotEmpty())
+    val changed=inputs!=lastLayoutInputs || lastScreenChatPanel!=panel ||
+      (inputs.isEmpty() && previousOverlay.isNotEmpty())
     if (changed) {
       lastLayoutInputs=inputs
-      lastLayout=rows + TvOverlayLayout.arrange(normal,retainUnplaced=true).map { placed ->
+      lastScreenChatPanel=panel
+      val chat = if (pure) rows else ScreenChat.mixed(panel,rows)
+      lastLayout=chat + TvOverlayLayout.arrange(normal,retainUnplaced=true).map { placed ->
         if (placed.rect.overlap(panel)>.05) normal.first { it.id==placed.id } else placed
       }
     }
@@ -1134,6 +1138,7 @@ internal class RemoteSubtitlePipeline(
   private fun resetRecognition() {
     scanEpoch++
     fallbackPanel = null
+    lastScreenChatPanel = null
     fallbackSeen = 0L
     observations.clear()
     visibleTickets.clear()
