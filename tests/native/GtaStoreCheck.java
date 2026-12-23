@@ -36,6 +36,31 @@ public final class GtaStoreCheck {
     cls.getMethod("save",String.class,String.class,stats).invoke(store,en,tr,session);
     return tr;
   }
+  static void bench(Object store, Method find, String version) throws Exception {
+    String[] categories={"exact","lower","segment","absent","learned"};
+    String[] inputs={"Signal is beeping near this fishing spot.",
+      "signal is beeping near this fishing spot.", "Think it's a fancy waterfront one.",
+      "The crimson lighthouse test 82749 is ready.", "Follow the silver balloon 32748."};
+    long[][] ns=new long[inputs.length][1500];
+    int[] matches=new int[inputs.length];
+    for (int round=-300;round<1500;round++) {
+      for (int j=0;j<inputs.length;j++) {
+        int i=(j+round+300)%inputs.length;
+        long start=System.nanoTime();
+        Object value=find.invoke(store,inputs[i]);
+        long duration=System.nanoTime()-start;
+        if(round<0) continue;
+        ns[i][round]=duration;
+        if(value!=null) matches[i]++;
+      }
+    }
+    for(int i=0;i<inputs.length;i++){
+      Arrays.sort(ns[i]);
+      System.out.println("GTA compare "+version+" "+categories[i]+" hits="+matches[i]+
+        " p50/p95 ns "+ns[i][749]+" "+ns[i][1424]);
+    }
+    require(matches[0]==1500 && matches[3]==0 && matches[4]==1500);
+  }
   public static void main(String[] args) throws Exception {
     File base=new File(args[0],"seed.sqlite"), extra=new File(args[0],"learned.sqlite");
     try(ZipFile apk=new ZipFile(args[1]); FileOutputStream out=new FileOutputStream(base)) {
@@ -46,7 +71,8 @@ public final class GtaStoreCheck {
         while((n=in.read(buf))!=-1) out.write(buf,0,n);
       }
     }
-    try(ZipFile apk=new ZipFile(args[1])) {
+    boolean baseline="27".equals(args[2]);
+    if (!baseline) try(ZipFile apk=new ZipFile(args[1])) {
       for (String name : new String[]{"gta28.gz","gta28.bits"}) {
         try(InputStream raw=apk.getInputStream(apk.getEntry("assets/"+name));
             InputStream in=name.endsWith(".gz")?new GZIPInputStream(raw):raw;
@@ -58,7 +84,18 @@ public final class GtaStoreCheck {
     }
     Class<?> cls=Class.forName(PKG+"GtaStore"), stats=Class.forName(PKG+"GtaSession");
     Constructor<?> ctor=cls.getConstructor(File.class,File.class);
-    Object store=ctor.newInstance(base,extra), session=stats.getConstructor().newInstance();
+    Object session=stats.getConstructor().newInstance();
+    File shared=new File(args[3],"gta-learned-v1.sqlite");
+    Object compare=ctor.newInstance(base,shared);
+    String old="Follow the silver balloon 32748.", saved="Gümüş balonu takip et 32748.";
+    if (baseline) cls.getMethod("save",String.class,String.class,stats).invoke(compare,old,saved,session);
+    require(saved.equals(cls.getMethod("find",String.class).invoke(compare,old)));
+    bench(compare,cls.getMethod("find",String.class),args[2]);
+    ((Closeable)compare).close();
+    if (baseline) { System.exit(0); return; }
+    System.out.println("GTA 27 learned row reopened by installed 28");
+    session=stats.getConstructor().newInstance();
+    Object store=ctor.newInstance(base,extra);
     Method counts=cls.getMethod("counts"), find=cls.getMethod("find",String.class);
     require("Sanırım lüks bir sahil evi.".equals(find.invoke(store,"Think it's a fancy waterfront one.")));
     require("Tamam, ev Vela Rota Drive üzerinde.".equals(find.invoke(store,"Alright, the house's off Vela Rota Drive.")));
@@ -79,6 +116,14 @@ public final class GtaStoreCheck {
     require(end.getInt("added")==1 && end.getInt("total")==115892);
     require(live.getInt("hits")==2 && live.getInt("online")==1 && live.getInt("added")==1);
     require(live.getInt("baseHits")==1 && live.getInt("learnedHits")==1 && live.getInt("http")==1);
+    stats.getMethod("configure",Boolean.TYPE).invoke(session,true);
+    for(int i=0;i<1610;i++)stats.getMethod("record",String.class,Integer.TYPE,Integer.TYPE,Integer.TYPE,Integer.TYPE)
+        .invoke(session,"SQL_absent",i,0,0,0);
+    stats.getMethod("configure",Boolean.TYPE).invoke(session,false);
+    String diag=(String)stats.getMethod("diagnostic").invoke(session);
+    require(diag.split("\\n").length==1602 && diag.contains("SQL_absent,1609,") && !diag.contains("SQL_absent,9,"));
+    require(!diag.contains(novel) && !diag.contains(tr) && !diag.contains("http://"));
+    System.out.println("GTA diagnostic ring: 1600 numeric events, no fixture text");
     long[] ns=new long[1000];
     for(int i=0;i<ns.length;i++){
       long t=System.nanoTime();

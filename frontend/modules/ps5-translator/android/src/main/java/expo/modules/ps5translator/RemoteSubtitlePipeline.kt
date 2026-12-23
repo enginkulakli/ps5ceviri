@@ -73,6 +73,25 @@ internal class RemoteSubtitlePipeline(
   }
 
   private var ticket = 0
+  // Local correlation only. Source strings stay inside the existing pipeline.
+  private val visibleTickets = HashMap<String, Int>()
+  private fun bindTicket(source: String, request: Int) {
+    if (!session.tracing) return
+    val key = memoryText(source)
+    visibleTickets[key] = request
+    val age = detectedAt[key]?.let { ((System.nanoTime()-it)/1000000).toInt() } ?: -1
+    session.event("LOOKUP",request,effectiveMode.ordinal,age)
+  }
+  private fun traceDelivery(source: String, row: Long) {
+    if (!session.tracing) return
+    val key = memoryText(source)
+    val age = detectedAt[key]?.let { ((System.nanoTime()-it)/1000000).toInt() } ?: -1
+    session.event("TV_ROW",visibleTickets[key] ?: 0,row.toInt(),age)
+  }
+  private fun tracePanel(r: FrameRect) {
+    if (session.tracing) session.event("PANEL",(r.x*1000).toInt(),(r.y*1000).toInt(),
+      (r.w*1000).toInt(),(r.h*1000).toInt())
+  }
   private val observations = HashSet<String>()
   private val lowConfidence = LinkedHashSet<String>()
   private var fallbackPanel: FrameRect? = null
@@ -95,7 +114,7 @@ internal class RemoteSubtitlePipeline(
       return
     }
     archive.lookups.execute {
-      runCatching { gtaArchive.save(source, text, session) }.onFailure {
+      runCatching { gtaArchive.save(source, text, session, id) }.onFailure {
         session.failed()
         android.util.Log.w("GtaArchive", "GTA write failed", it)
       }
@@ -241,7 +260,7 @@ internal class RemoteSubtitlePipeline(
 
   private fun ocrDue(now: Long): Boolean {
     val interval = when (effectiveMode) {
-      TranslationMode.PHONE -> PhoneScreen.PROBE_INTERVAL_MS
+      TranslationMode.PHONE -> if (gta.screen != null) 200L else PhoneScreen.PROBE_INTERVAL_MS
       TranslationMode.FULLSCREEN -> scanInterval
       TranslationMode.SUBTITLE -> if (smartMode) smartTracker.nextScanInterval(now) else tracker.nextScanInterval(now)
     }
@@ -269,7 +288,9 @@ internal class RemoteSubtitlePipeline(
         resetRecognition()
         update { it.copy(english = "", turkish = "", ocr = "Görüntü bekleniyor",
           translation = if (modelReady) engineReady() else it.translation) }
+        gta.screen?.let { tracePanel(it) }
       } else if (gta.screen != prior) {
+        gta.screen?.let { tracePanel(it) }
         if (prior != null && gta.screen?.distance(prior)?.let { it>.10 } == true) {
           scanEpoch++
           nextPhoneAudit = 0
@@ -328,7 +349,7 @@ internal class RemoteSubtitlePipeline(
     val handset = gta.screen
     val signature = image.phoneSignature(handset)
     val useSmart = smartMode
-    val change = if (useSmart) smartPhone.inspect(signature, now) else phone.inspect(signature, now)
+    val change = if (useSmart) smartPhone.inspect(signature, now, handset != null) else phone.inspect(signature, now)
     // A detected handset is already a small ROI. Do not fragment a bubble
     // further or include moving scenery in its change signature.
     val scan = if (now >= nextPhoneAudit || (handset != null && change != null))
@@ -423,6 +444,7 @@ internal class RemoteSubtitlePipeline(
         if (beforePanel==null) session.event("SCREEN_CHAT_START")
         fallbackSeen = now
         val next = separated.panel
+        if (next!=beforePanel) tracePanel(next)
         fallbackPanel = beforePanel?.takeIf { it.distance(next)<.009 &&
           kotlin.math.abs(it.w-next.w)<.014 && kotlin.math.abs(it.h-next.h)<.018 } ?: next
         val ctx=smartCacheContext()
@@ -572,6 +594,7 @@ internal class RemoteSubtitlePipeline(
     if (keys == observations) return
     val ctx=smartCacheContext()
     observations.retainAll(keys)
+    visibleTickets.keys.retainAll(keys)
     for (source in sources) {
       val key=memoryText(source)
       if (!observations.add(key)) continue
@@ -624,7 +647,7 @@ internal class RemoteSubtitlePipeline(
   private fun rememberRows(boxes: List<OverlayBox>, source: (Long) -> String?) {
     val fresh = boxes.mapNotNull { box ->
       if (previousOverlay.any { it.id == box.id && it.text == box.text }) null
-      else source(box.id)?.let { it to box.text }
+      else source(box.id)?.let { traceDelivery(it,box.id); it to box.text }
     }
     if (fresh.isNotEmpty()) RecentTranslations.record(context.noBackupFilesDir, fresh)
   }
@@ -905,11 +928,15 @@ internal class RemoteSubtitlePipeline(
       val normalizedForArchive = memoryText(source)
       val key = ArchiveKey(options.archive.gameId, source, normalizedForArchive, options.engine.key, archiveVersion(source))
       val requestId = ++ticket
+      bindTicket(source,requestId)
       val epoch = translationEpoch
       val attempt = inFlight.start(dedupKey)
       val retry = retries.isRetry(dedupKey)
       attempt.ticket = requestId
-      attempt.onSend = { session.request(retry,requestId) }
+      attempt.onSend = {
+        session.request(retry,requestId)
+        session.event("HTTP_CHARS",requestId,attempt.characters)
+      }
       attempt.onCancel = { session.event("CANCEL",requestId,if(attempt.sent) 1 else 0) }
       var lookupSettled = false
       fun continueWith(archived: LocalResult?) {
@@ -991,8 +1018,9 @@ internal class RemoteSubtitlePipeline(
     if (!server.refresh(shown.text, remaining)) {
       val result = server.send(shown.text, force = true, ttlMs = remaining)
       session.event("TV_CAPTION",result.clients,result.status.ordinal)
+      traceDelivery(shown.source,0L)
       if (result.status == SendStatus.SENT) {
-        detectedAt[shown.source]?.let {
+        detectedAt[memoryText(shown.source)]?.let {
           TranslationMetrics.record("ocrToWebSocket", it)
           TranslationMetrics.record(if (options.engine == EngineId.GOOGLE_CLOUD) "cloudSubtitleTotal" else "localSubtitleTotal", it)
         }
@@ -1021,11 +1049,15 @@ internal class RemoteSubtitlePipeline(
     for ((source, normalized) in pending.take(inFlight.room)) {
       val key = ArchiveKey(options.archive.gameId, source, normalized, options.engine.key, archiveVersion(source))
       val requestId = ++ticket
+      bindTicket(source,requestId)
       val epoch = translationEpoch
       val attempt = inFlight.start(normalized)
       val retry = retries.isRetry(normalized)
       attempt.ticket = requestId
-      attempt.onSend = { session.request(retry,requestId) }
+      attempt.onSend = {
+        session.request(retry,requestId)
+        session.event("HTTP_CHARS",requestId,attempt.characters)
+      }
       attempt.onCancel = { session.event("CANCEL",requestId,if(attempt.sent) 1 else 0) }
       var lookupSettled = false
       fun continueWith(archived: LocalResult?) {
@@ -1104,6 +1136,7 @@ internal class RemoteSubtitlePipeline(
     fallbackPanel = null
     fallbackSeen = 0L
     observations.clear()
+    visibleTickets.clear()
     lowConfidence.clear()
     retries.clear()
     dialogue = expo.modules.ps5translator.core.DialogueWindow()

@@ -7,7 +7,15 @@ internal class TranslationAttempt {
   var onCancel: (() -> Unit)? = null
   @Volatile var sent = false
     private set
-  fun sentBody() { if (!sent) { sent = true; onSend?.invoke() } }
+  var characters = 0
+    private set
+  fun sentBody(count: Int = 0) {
+    if (!sent) {
+      characters = count
+      sent = true
+      onSend?.invoke()
+    }
+  }
   @Volatile var cancelled = false
     private set
   @Volatile var transportAttached = false

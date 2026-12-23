@@ -31,7 +31,7 @@ internal class GtaArchive private constructor(private val app: Context) {
   private lateinit var store: GtaStore
   fun counts() = store.counts()
   fun lookup(raw: String) = store.lookup(raw)
-  fun save(raw: String, tr: String, session: GtaSession) = store.save(raw, tr, session)
+  fun save(raw: String, tr: String, session: GtaSession, ticket: Int) = store.save(raw, tr, session, ticket)
 
   private fun installIndex() {
     val hashes = app.assets.open("gta28.sha").bufferedReader().use { it.readText().trim().lines() }
@@ -135,7 +135,7 @@ internal class GtaSession {
   fun plate() { plates.incrementAndGet(); event("PLATE_REJECT") }
   fun translated(id: Int) { online.incrementAndGet(); event("ONLINE_OK",id) }
   fun translated() = translated(0)
-  fun inserted() { added.incrementAndGet(); event("INSERT") }
+  fun inserted(ticket: Int) { added.incrementAndGet(); event("INSERT",ticket) }
   fun failed() { failures.incrementAndGet(); event("STORE_ERROR") }
   fun invalid() { rejected.incrementAndGet(); event("SKIP_UNCERTAIN") }
   fun snapshot(): String = JSONObject().put("hits",hits.get()+learned.get()).put("online",online.get())
@@ -231,13 +231,13 @@ internal class GtaStore @JvmOverloads constructor(base: File, extra: File, index
       matches.size > 1 -> "ambiguous"; else -> "unsafe" })
   }
 
-  fun save(raw: String, tr: String, session: GtaSession) {
+  @JvmOverloads fun save(raw: String, tr: String, session: GtaSession, ticket: Int = 0) {
     val source = cleanOcr(raw)
     if (!GtaMatch.learnable(source,tr)) { session.invalid(); return }
-    if (find(source) != null) { session.event("ALREADY_KNOWN"); return }
+    if (find(source) != null) { session.event("ALREADY_KNOWN",ticket); return }
     insert.bindString(1,source)
     insert.bindString(2,tr)
-    if (insert.executeInsert() != -1L) { hasLearned = true; session.inserted() }
+    if (insert.executeInsert() != -1L) { hasLearned = true; session.inserted(ticket) }
   }
 
   override fun close() { insert.close(); side?.close(); learned.close(); db.close() }

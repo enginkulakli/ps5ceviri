@@ -53,9 +53,10 @@ jobs:
             bash .github/workflows/prepare-arm64.sh build24/app-release.apk
             python3 tests/native/translation_ui.py 24
             bash .github/workflows/prepare-arm64.sh build27/app-release.apk
+            bash tests/native/gta_emulator.sh 27
             bash .github/workflows/prepare-arm64.sh current/app-release.apk
             bash tests/native/history_emulator.sh
-            bash tests/native/gta_emulator.sh
+            bash tests/native/gta_emulator.sh 28
             python3 tests/native/screen_on_ui.py 4.3.0 || { adb logcat -d -b crash | head -80; adb logcat -d | grep -Ei 'psaltyazicevirmen|ReactNativeJS|FATAL EXCEPTION' | tail -45; exit 1; }
             python3 tests/native/translation_ui.py 28
       - uses: actions/upload-artifact@v4

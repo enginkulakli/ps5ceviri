@@ -26,6 +26,25 @@ internal class PhoneSignature private constructor(
     return counts.indices.filterTo(linkedSetOf()) { counts[it] >= 5 && edges[it] >= 3 }
   }
 
+  // Detect small, persistent edits between larger tile changes. Ignore icons
+  // in the status bar, one-pixel impulses and moving compression noise.
+  fun fineChange(before: PhoneSignature, prior: PhoneSignature): Boolean {
+    if (!compatible(before) || !compatible(prior)) return false
+    for (y in ROWS/8 until ROWS-2) {
+      var first = -10
+      for (x in 3 until COLS-3) {
+        val i = y*COLS+x
+        if (abs(samples[i]-before.samples[i]) < 48 && abs(samples[i-1]-before.samples[i-1]) < 48) continue
+        if (abs(samples[i]-prior.samples[i]) > 10 || abs(samples[i-1]-prior.samples[i-1]) > 10) continue
+        val edge = (samples[i]-samples[i-1]) - (before.samples[i]-before.samples[i-1])
+        if (abs(edge) < 36) continue
+        if (x-first in 2..7) return true
+        first = x
+      }
+    }
+    return false
+  }
+
   fun patch(current: PhoneSignature, regions: List<FrameRect>): PhoneSignature {
     if (!compatible(current)) return current
     val updated = samples.copyOf()

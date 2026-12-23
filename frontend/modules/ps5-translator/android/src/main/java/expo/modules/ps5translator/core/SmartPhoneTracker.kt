@@ -75,7 +75,7 @@ internal class SmartPhoneTracker(
    * Smart frame probe for Remote Play Phone mode. Uses soft pixel similarity (`regionSimilar`)
    * so H.264 noise and subtle UI glows never trigger unnecessary full-frame OCR.
    */
-  fun inspect(current: PhoneSignature, now: Long): PhoneScreen.Scan? {
+  fun inspect(current: PhoneSignature, now: Long, handset: Boolean = false): PhoneScreen.Scan? {
     val probe = previousProbe
     previousProbe = current
     val before = reference
@@ -85,6 +85,8 @@ internal class SmartPhoneTracker(
     }
     val dirty = current.changes(before)
     if (dirty.isEmpty()) {
+      if (handset && probe!=null && current.fineChange(before,probe))
+        return PhoneScreen.Scan(current,emptyList())
       unreliableSince = null
       blocks = blocks.map { it.copy(verifiedAt = now, missed = 0) }
       return null
@@ -107,6 +109,9 @@ internal class SmartPhoneTracker(
       return PhoneScreen.Scan(current, emptyList())
     }
     if (settled.isEmpty()) return null
+    // A cropped handset is already the smallest safe region. Read it as
+    // soon as scrolling settles, without waiting for the full-screen budget.
+    if (handset && moving.size <= dirty.size/5) return PhoneScreen.Scan(current,emptyList())
     val regions = mutableListOf<FrameRect>()
     for (tile in settled) {
       var region = PhoneSignature.tileBounds(tile).expandSmart(.047, .019)

@@ -127,7 +127,8 @@ internal class GoogleCloudProvider(context: Context, private val limits: CloudLi
     try {
       attempt?.attach { cancellation.execute(conn::disconnect) }
       check(!closed && attempt?.cancelled != true) { "Çeviri iptal edildi." }
-      TranslationArchive.get(app).reserveCloudUsage(queries.sumOf { it.codePointCount(0, it.length) }, limits.daily, limits.monthly)
+      val characters = queries.sumOf { it.codePointCount(0, it.length) }
+      TranslationArchive.get(app).reserveCloudUsage(characters, limits.daily, limits.monthly)
       conn.instanceFollowRedirects = false
       conn.connectTimeout = 3500
       conn.readTimeout = 5000
@@ -141,7 +142,7 @@ internal class GoogleCloudProvider(context: Context, private val limits: CloudLi
       check(!closed && attempt?.cancelled != true) { "Çeviri iptal edildi." }
       started = System.nanoTime()
       conn.outputStream.use { it.write(payload) }
-      attempt?.sentBody()
+      attempt?.sentBody(characters)
       val code = conn.responseCode
       if (code !in 200..299) error(cloudHttpError(code))
       val parsed = conn.inputStream.use { input ->

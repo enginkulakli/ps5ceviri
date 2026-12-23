@@ -73,6 +73,12 @@ private fun measuredPlates() {
 
 fun main() {
   measuredPlates()
+  var writes=0
+  val attempt=TranslationAttempt()
+  attempt.onSend={ writes++ }
+  attempt.sentBody(17)
+  attempt.sentBody(18)
+  check(writes==1 && attempt.characters==17 && attempt.sent)
   val cache=SmartTranslationCache()
   val ctx=TranslationCacheContext()
   val guards=listOf("You got this!" to "You got this?", "Shoot the driver." to "Shoot the diver.",
@@ -114,6 +120,24 @@ fun main() {
     repeat(9) { gate.observe(null,t); t+=33 }
     check(gate.screen==null)
   }
+  // Small, stable edit, compression jitter, and a settled page-sized scroll.
+  val crop=SmartPhoneTracker(stableChat=true)
+  fun sample(kind:Int) = PhoneSignature.sample(230,458) { x,y ->
+    when {
+      kind==1 && x in 76..87 && y in 200..207 -> 35
+      kind==2 && x>=76 && y>=200 -> 35
+      kind==3 -> 181
+      else -> 185
+    }
+  }
+  val initial=checkNotNull(crop.inspect(sample(0),0,true))
+  crop.observe(initial,listOf(first),0)
+  check(crop.inspect(sample(3),200,true)==null)
+  check(crop.inspect(sample(1),400,true)==null)
+  val small=checkNotNull(crop.inspect(sample(1),600,true))
+  crop.observe(small,listOf(first),600)
+  check(crop.inspect(sample(2),800,true)==null)
+  check(crop.inspect(sample(2),1000,true)?.full==true)
   val fragment=OcrLine("M7.", FrameRect(.12,.347,.09,.04),1)
   val beforeFragment=OcrLine("You do not want to mess with", FrameRect(.12,.294,.73,.04),1)
   check(SmartOcr.chatRows(listOf(beforeFragment,fragment)).single().text.endsWith("with M7."))
