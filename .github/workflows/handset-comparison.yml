@@ -1,0 +1,50 @@
+name: Handset and caption comparison
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/gta-auto-phone]
+    paths:
+      - '.github/workflows/handset-comparison.yml'
+      - 'tests/stability/**'
+      - '**/core/GtaPhone.kt'
+      - '**/core/SmartPhoneTracker.kt'
+      - '**/core/SmartSubtitleTracker.kt'
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.14.3'
+      - name: Run the same inputs against 28 and the candidate in alternating order
+        run: |
+          set -euo pipefail
+          core=frontend/modules/ps5-translator/android/src/main/java/expo/modules/ps5translator/core
+          base="$RUNNER_TEMP/v28"
+          mkdir -p "$base"
+          git archive 3acc308240ccefb03d51ab3c793ae1772631d804 "$core" | tar -x -C "$base"
+          lib="$(dirname "$(readlink -f "$(which gradle)")")/../lib"
+          for dep in org/java-websocket/Java-WebSocket/1.6.0/Java-WebSocket-1.6.0 org/whispersystems/curve25519-java/0.5.0/curve25519-java-0.5.0; do
+            curl -fsSL --retry 3 "https://repo.maven.apache.org/maven2/$dep.jar" -o "$RUNNER_TEMP/${dep##*/}.jar"
+          done
+          cp="$(find "$lib" "$RUNNER_TEMP" -maxdepth 1 -type f \( -name 'kotlin-stdlib-*.jar' -o -name 'slf4j-api-*.jar' -o -name 'curve25519*.jar' -o -name 'Java-WebSocket*.jar' \) | paste -sd: -)"
+          for version in 28 29; do
+            dir="$core"
+            if [[ "$version" == 28 ]]; then dir="$base/$core"; fi
+            java -cp "$lib/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler \
+              -no-stdlib -no-reflect -classpath "$cp" -d "$RUNNER_TEMP/$version.jar" \
+              "$dir"/*.kt tests/stability/Compare.kt
+          done
+          for version in 28 29 29 28; do
+            java -cp "$RUNNER_TEMP/$version.jar:$cp" CompareKt "$version"
+          done
