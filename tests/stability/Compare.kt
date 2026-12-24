@@ -89,4 +89,63 @@ fun main(args:Array<String>) {
   time("light phone detection",1200) { i -> detector.detect(samples[i%samples.size],256,144,256,1) }
   val blank=ByteBuffer.allocate(256*144)
   time("no phone",1200) { check(detector.detect(blank,256,144,256,1)==null) }
+  checkFallback(args[0])
+}
+
+// Test full-screen recovery in isolation. The rim is visible at full
+// resolution but just below the primary detector's contrast threshold.
+private fun checkFallback(version:String) {
+  val texts=listOf("Meet me tonight.","Where are you?","Almost there.","Wait for me.","I'm outside.")
+  var found=0
+  var noHint=0
+  for (cx in listOf(340,890)) for(n in listOf(1,5)) {
+    val pixels=ByteArray(1280*720){201.toByte()}
+    val lines=mutableListOf<OcrLine>()
+    for(y in 141..147) for(x in cx-18..cx+18) pixels[1280*y+x]=65
+    for(i in 0 until n) {
+      val x=cx-if(i%2==0)110 else 34
+      val y=195+i*76
+      for(j in y-7..y+31) for(k in x-5..x+150) {
+        val glyph=j in y..y+15 && k in x until x+144 && k%5==0
+        pixels[j*1280+k]=(if(glyph) 60 else 145).toByte()
+      }
+      lines.add(OcrLine(texts[i],FrameRect(x/1280.0,y/720.0,144/1280.0,16/720.0),i))
+    }
+    lines.add(OcrLine("Return to the garage.",FrameRect(.33,.91,.32,.04),99))
+    val frame=OcrFrame(pixels,1280,720)
+    check(ScreenChat.separate(frame,lines,null,null)==null) { "No rails at $cx/$n" }
+    for(y in 144..595) for(dx in -2..2) {
+      pixels[y*1280+cx-141+dx]=182.toByte()
+      pixels[y*1280+cx+153+dx]=182.toByte()
+    }
+    val hit=GtaPhoneDetector().detect(ByteBuffer.wrap(pixels),1280,720,1280,1)
+    if(hit==null || hit.score<3) noHint++
+    val screen=ScreenChat.separate(frame,lines,null,null) ?: continue
+    check(screen.messages.size==n && screen.others.single().group==99)
+    val tracker=SmartPhoneTracker(stableChat=true)
+    tracker.observe(null,screen.messages,0)
+    check(tracker.translationRequests().size==n)
+    tracker.applyCachedTranslations { "Çeviri" }
+    val blocks=tracker.visible()
+    val panel=screen.panel
+    for (message in blocks) {
+      val side=ScreenChat.beside(panel,message.rect)
+      val row=ScreenChat.anchor(panel,message.rect)
+      check(kotlin.math.abs(side.y-row.y)<.00001 && side.overlap(panel)==0.0)
+    }
+    // Promote the same confirmed panel. Reprojection must not invalidate rows.
+    val gate=GtaPhoneGate()
+    repeat(3){ gate.observe(GtaPhoneDetector.Hit(panel,true,true,true,false,95),33L*it) }
+    check(gate.screen==panel)
+    for(i in 1..120) {
+      val again=checkNotNull(ScreenChat.separate(frame,lines,null,panel))
+      tracker.observe(null,again.messages,500L*i)
+      check(tracker.translationRequests().isEmpty())
+      check(blocks.map{it.id to ScreenChat.anchor(panel,it.rect)}==
+          tracker.visible().map{it.id to gate.sideAnchor(it.rect)})
+    }
+    found++
+  }
+  println("Weak rim build=$version primary below threshold=$noHint/4 independent fallback=$found/4")
+  if(version=="29") check(noHint==4 && found==4)
 }
