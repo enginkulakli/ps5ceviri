@@ -32,7 +32,7 @@ public final class GtaStoreCheck {
     String response;
     try (Scanner sc=new Scanner(conn.getInputStream(),"UTF-8")) { response=sc.useDelimiter("\\A").next(); }
     String tr=(String)((List<?>)codec.getMethod("cloudResponse",String.class,int.class).invoke(null,response,1)).get(0);
-    stats.getMethod("translated").invoke(session);
+    stats.getMethod("translated",Integer.TYPE).invoke(session,1);
     cls.getMethod("save",String.class,String.class,stats).invoke(store,en,tr,session);
     return tr;
   }
@@ -60,6 +60,33 @@ public final class GtaStoreCheck {
         " p50/p95 ns "+ns[i][749]+" "+ns[i][1424]);
     }
     require(matches[0]==1500 && matches[3]==0 && matches[4]==1500);
+  }
+  // Call the installed production gate and the Android mode resolver. Only
+  // the decoder observations are fixtures. Change the selection while open.
+  static void checkReturnMode() throws Exception {
+    Class<?> mode=Class.forName(PKG+"TranslationMode");
+    Class<?> gate=Class.forName(PKG+"core.GtaPhoneGate");
+    Class<?> hit=Class.forName(PKG+"core.GtaPhoneDetector$Hit");
+    Class<?> rect=Class.forName(PKG+"core.FrameRect");
+    Object screen=rect.getConstructor(double.class,double.class,double.class,double.class)
+        .newInstance(.57,.2,.22,.59);
+    Object good=hit.getConstructor(rect,boolean.class,boolean.class,boolean.class,boolean.class,int.class,boolean.class)
+        .newInstance(screen,true,true,true,false,97,false);
+    Object phone=mode.getField("PHONE").get(null);
+    Object sub=mode.getField("SUBTITLE").get(null), full=mode.getField("FULLSCREEN").get(null);
+    Object g=gate.getConstructor().newInstance();
+    Method observe=gate.getMethod("observe",hit,long.class);
+    Method resolve=Class.forName(PKG+"RemoteSubtitlePipelineKt").getMethod("resolveMode",gate,mode);
+    long t=0;
+    for(int i=0;i<100;i++){
+      Object before=(i%2==0?sub:full), after=(i%2==0?full:sub);
+      require(resolve.invoke(null,g,before)==before);
+      for(int j=0;j<6;j++){observe.invoke(g,good,t);t+=33;}
+      require(resolve.invoke(null,g,before)==phone && resolve.invoke(null,g,after)==phone);
+      for(int j=0;j<12;j++){observe.invoke(g,null,t);t+=33;}
+      require(resolve.invoke(null,g,after)==after);
+    }
+    System.out.println("29 installed resolver: 100 open/close cycles, both main modes, selection changed during chat");
   }
   public static void main(String[] args) throws Exception {
     File base=new File(args[0],"seed.sqlite"), extra=new File(args[0],"learned.sqlite");
@@ -94,6 +121,7 @@ public final class GtaStoreCheck {
     ((Closeable)compare).close();
     if (baseline) { System.exit(0); return; }
     System.out.println("GTA 28 learned row reopened by installed 29");
+    checkReturnMode();
     session=stats.getConstructor().newInstance();
     Object store=ctor.newInstance(base,extra);
     Method counts=cls.getMethod("counts"), find=cls.getMethod("find",String.class);

@@ -63,9 +63,11 @@ internal object SmartTextMatcher {
    * punctuation, whitespace, or casing — NEVER ignoring numbers, negations, speaker changes,
    * multi-line substitutions, or meaning-changing word edits.
    */
-  fun areEquivalent(a: String, b: String): Boolean {
-    val na = normalizeDisplay(a)
-    val nb = normalizeDisplay(b)
+  fun areEquivalent(a: String, b: String): Boolean =
+    equivalentDisplay(normalizeDisplay(a), normalizeDisplay(b))
+
+  /** Both arguments already came from normalizeDisplay in the subtitle tracker. */
+  fun equivalentDisplay(na: String, nb: String): Boolean {
     if (na.isEmpty() || nb.isEmpty()) return na == nb
     if (na == nb) return true
     if (('?' in na) != ('?' in nb)) return false

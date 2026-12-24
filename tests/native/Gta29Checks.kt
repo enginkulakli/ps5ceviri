@@ -10,9 +10,11 @@ private fun daylight(cx: Int, speaker: Boolean, sides: Boolean, rows: Int): Byte
     val level = when {
       speaker && y in 28..29 && dx in -4..3 -> 44
       sides && y in 28..121 && (dx == -26 || dx == 27) -> 142
-      y in 119..120 && dx in -2..2 -> 75
+      sides && y in 119..120 && dx in -2..2 -> 75
       y >= 42 && y < 42+rows*12 && (y-42)%12 < 2 && dx in -16..11 -> 128
-      dx in -25..26 && y in 33..115 -> 225
+      // With no body the header-only control must have no bright panel.
+      // A 225 panel on 199 background has two visible edges (contrast 26).
+      sides && dx in -25..26 && y in 33..115 -> 225
       else -> 199
     }
     p.put(level.toByte())
@@ -131,6 +133,7 @@ fun main(args: Array<String>) {
   val off=detect(daylight(177,false,false,0))
   check(off==null || off.score<3)
   check((detect(daylight(177,true,false,0))?.score ?: 0)<3)
+  check((detect(daylight(177,false,true,0))?.score ?: 0)<3)
   var now=0L
   repeat(50) { i ->
     val screen=daylight(if(i%2==0) 177 else 65,true,true,listOf(1,5,6)[i%3])

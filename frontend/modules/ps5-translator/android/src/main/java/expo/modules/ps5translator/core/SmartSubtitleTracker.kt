@@ -25,7 +25,7 @@ internal class SmartSubtitleTracker(
     private set
 
   fun observe(raw: String, now: Long, reliable: Boolean = false): Boolean {
-    val normalized = SmartTextMatcher.normalizeDisplay(raw)
+    val normalized = if (raw == text) text else SmartTextMatcher.normalizeDisplay(raw)
     if (normalized.isBlank()) {
       consecutiveMisses++
       return false
@@ -33,7 +33,7 @@ internal class SmartSubtitleTracker(
     consecutiveMisses = 0
 
     // If equivalent to the currently displayed subtitle, keep existing translation & extend lifetime.
-    if (text == normalized || (text.isNotEmpty() && SmartTextMatcher.areEquivalent(text, normalized))) {
+    if (text == normalized || (text.isNotEmpty() && SmartTextMatcher.equivalentDisplay(text, normalized))) {
       seenAt = now
       candidate = ""
       count = 0
@@ -41,7 +41,7 @@ internal class SmartSubtitleTracker(
     }
 
     val continuing = candidate.isNotEmpty() &&
-      SmartTextMatcher.areEquivalent(candidate, normalized) &&
+      SmartTextMatcher.equivalentDisplay(candidate, normalized) &&
       now - candidateAt <= maxOf(1400, intervalMs * 2 + 200)
     count = if (continuing) count + 1 else 1
     if (!continuing) {
@@ -82,7 +82,7 @@ internal class SmartSubtitleTracker(
   fun readyForPublication(now: Long, ttl: Long): Boolean {
     if (text.isEmpty() || now - seenAt >= ttl) return false
     val activeSource = translationSource(now, ttl)
-    return activeSource.isNotEmpty() && SmartTextMatcher.areEquivalent(activeSource, text)
+    return activeSource.isNotEmpty() && SmartTextMatcher.equivalentDisplay(activeSource, text)
   }
 
   fun recentlyRead(now: Long) =
