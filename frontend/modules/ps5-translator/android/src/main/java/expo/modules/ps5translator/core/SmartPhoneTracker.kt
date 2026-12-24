@@ -242,12 +242,23 @@ internal class SmartPhoneTracker(
 
     // Pass 2: In-place content change at the exact same screen location keeps stable slot ID,
     // bumps generation (invalidating delayed translations for old text), and looks up cache first.
+    // In the same scan a row can change AND move with the conversation.
+    // Use a common offset only when two or more unchanged neighbours agree.
+    // This reuses a slot, never the previous text or its translation.
+    val offsets = if (stableChat && remaining.isNotEmpty() && matchedByContent.size >= 2)
+      matchedByContent.map { (i,old) -> incoming[i].rect.cy - old.rect.cy }.sorted()
+    else emptyList()
+    val scroll = offsets.getOrNull(offsets.size/2)?.takeIf { delta ->
+      abs(delta) >= .012 && offsets.count { abs(it-delta) <= .012 } > offsets.size/2
+    } ?: 0.0
     val matchedInPlace = HashMap<Int, Block>()
     incoming.forEachIndexed { index, det ->
       if (index in matchedByContent) return@forEachIndexed
+      if (scroll != 0.0 && (det.rect.y - scroll < 0.0 || det.rect.bottom - scroll > 1.0)) return@forEachIndexed
+      val slot = if (scroll == 0.0) det.rect else det.rect.copy(y = det.rect.y - scroll)
       val sameSlot = remaining
-        .filter { old -> old.rect.overlap(det.rect) > 0.55 && old.rect.distance(det.rect) < 0.055 }
-        .minByOrNull { old -> old.rect.distance(det.rect) }
+        .filter { old -> old.rect.overlap(slot) > 0.55 && old.rect.distance(slot) < 0.055 }
+        .minByOrNull { old -> old.rect.distance(slot) }
       if (sameSlot != null && remaining.remove(sameSlot)) {
         matchedInPlace[index] = sameSlot
       }

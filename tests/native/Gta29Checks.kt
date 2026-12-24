@@ -62,7 +62,7 @@ private fun checkRows() {
     id==second[i].first && tr==second[i].third && kotlin.math.abs(r.y-second[i].second.y+.05)<.0001
   })
   observe(original,60400)
-  check(requests==6 && first==shape())
+  check(requests==6 && first==shape()) { "scroll plus edit: requests=$requests, first=$first actual=${shape()}" }
   tracker.clear()
   check(tracker.visible().isEmpty())
   println("29 phone: 600 repeat scans across 60s, 5 initial, +0 repeated, +1 edit, +0 scroll/back, stable IDs")
