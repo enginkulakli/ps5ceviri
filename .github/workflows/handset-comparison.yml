@@ -6,6 +6,8 @@ on:
     paths:
       - '.github/workflows/handset-comparison.yml'
       - 'tests/stability/**'
+      - 'tests/native/Gta29Checks.kt'
+      - 'tests/native/gta_live.cjs'
       - '**/core/GtaPhone.kt'
       - '**/core/SmartPhoneTracker.kt'
       - '**/core/SmartSubtitleTracker.kt'
@@ -26,6 +28,15 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.14.3'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/checkout@v4
+        with:
+          repository: enginkulakli/-eviri
+          ref: ff1d297c15422d09211ee9bcdaf8654e07eac180
+          path: companion-tv
+          persist-credentials: false
       - name: Run the same inputs against 28 and the candidate in alternating order
         run: |
           set -euo pipefail
@@ -41,10 +52,18 @@ jobs:
           for version in 28 29; do
             dir="$core"
             if [[ "$version" == 28 ]]; then dir="$base/$core"; fi
+            tests=(tests/stability/Compare.kt)
+            if [[ "$version" == 29 ]]; then tests+=(tests/native/Gta29Checks.kt); fi
             java -cp "$lib/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler \
               -no-stdlib -no-reflect -classpath "$cp" -d "$RUNNER_TEMP/$version.jar" \
-              "$dir"/*.kt tests/stability/Compare.kt
+              "$dir"/*.kt "${tests[@]}"
           done
           for version in 28 29 29 28; do
             java -cp "$RUNNER_TEMP/$version.jar:$cp" CompareKt "$version"
           done
+          echo "LIVE_CP=$RUNNER_TEMP/29.jar:$cp" >> "$GITHUB_ENV"
+      - name: Check real-time display stability independently of the APK build
+        run: |
+          java -cp "$LIVE_CP" Gta29ChecksKt
+          npm install --prefix "$RUNNER_TEMP/render" --ignore-scripts --no-audit --no-fund playwright-core@1.51.1
+          NODE_PATH="$RUNNER_TEMP/render/node_modules" timeout 100 node tests/native/gta_live.cjs

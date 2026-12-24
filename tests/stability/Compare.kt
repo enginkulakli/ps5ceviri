@@ -77,11 +77,15 @@ fun main(args:Array<String>) {
   val ctx=TranslationCacheContext()
   val texts=List(160) { "Take the keys from apartment number $it." }
   texts.forEach { cache.put(ctx,it,"Dairenin anahtarlarını al.") }
-  time("new subtitle to cached Turkish result") { i ->
+  // Changing strings exercise a different matching path. Collect both the
+  // first series after a static scene and a long series after JIT warmup.
+  fun replace(i:Int) {
     val source=texts[i%texts.size]
     check(captions.observe(source,i+5000L,true))
     check(cache.lookup(ctx,captions.translationSource(i+5000L,2000))!=null)
   }
+  time("new subtitle to cached Turkish result",loop=::replace)
+  time("sustained subtitle to cached Turkish result",30000,::replace)
   time("light phone detection",1200) { i -> detector.detect(samples[i%samples.size],256,144,256,1) }
   val blank=ByteBuffer.allocate(256*144)
   time("no phone",1200) { check(detector.detect(blank,256,144,256,1)==null) }
