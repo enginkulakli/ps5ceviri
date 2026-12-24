@@ -38,25 +38,29 @@ fun main(args:Array<String>) {
   val positive=results.count { (it?.score ?: 0)>=3 }
   println("daylight positive $positive/24 build=${args[0]}")
   if(args[0]=="29") check(positive==24)
-  val gate=GtaPhoneGate()
-  // Same text, no call to a translator. Simulate a scene as its supporting
-  // geometry alternates between a conventional rim and a bright rim.
-  val stable=GtaPhoneDetector.Hit(FrameRect(.58,.21,.22,.60),true,true,true,false,95)
-  var exits=0
-  var entries=0
-  var moves=0
-  repeat(1800) { i ->
-    val t=i*1000L/30
-    if(gate.due(t)) {
-      val old=gate.screen
-      gate.observe(if(i%60 < 30) stable else results[0],t)
-      if(old==null && gate.screen!=null) entries++
-      else if(old!=null && gate.screen==null) exits++
-      else if(old!=gate.screen) moves++
+  // Keep the original moving-boundary case and also isolate changes in
+  // contrast from changes in the supplied position. In the fixed case the
+  // expected screen is calculated from the fixture's speaker and bottom bar.
+  for (fixed in listOf(false,true)) {
+    val gate=GtaPhoneGate()
+    val anchor=if (fixed) FrameRect(149.0/256,27.0/144,58.0/256,86.0/144) else FrameRect(.58,.21,.22,.60)
+    val stable=GtaPhoneDetector.Hit(anchor,true,true,true,false,95)
+    var exits=0
+    var entries=0
+    var moves=0
+    repeat(1800) { i ->
+      val t=i*1000L/30
+      if(gate.due(t)) {
+        val old=gate.screen
+        gate.observe(if(i%60 < 30) stable else results[0],t)
+        if(old==null && gate.screen!=null) entries++
+        else if(old!=null && gate.screen==null) exits++
+        else if(old!=gate.screen) moves++
+      }
     }
+    println("same-text Android gate: fixed=$fixed 60s entries=$entries exits=$exits position_changes=$moves")
+    if(args[0]=="29") check(entries==1 && exits==0 && (!fixed || moves==0))
   }
-  println("same-text Android gate: 60s entries=$entries exits=$exits position_changes=$moves")
-  if(args[0]=="29") check(entries==1 && exits==0)
   val tracker=SmartPhoneTracker(stableChat=true)
   val rows=List(5){ i -> DetectedText("Get the suitcase from number ${i+1}.",FrameRect(.09,.10+.15*i,.65,.09)) }
   tracker.observe(null,rows,1)
