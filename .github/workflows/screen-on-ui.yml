@@ -14,7 +14,7 @@ jobs:
         with:
           name: ps5ceviri-standalone-arm64-apk
           path: current
-      - name: Fetch signed v4.1.5, v4.2.3 and v4.3.0 (24, 27)
+      - name: Fetch signed v4.1.5, v4.2.3 and v4.3.0 (24, 28)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -35,9 +35,9 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17056854269/zip" > build24.zip
           echo "c1fb59844db105bdd67ce3aa8983e0b2b53db3caf5f3e788297947e35c6bab54  build24.zip" | sha256sum -c -
           unzip -j build24.zip '*.apk' -d build24
-          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17595100330/zip" > build27.zip
-          echo "99c27f50b5f5f3e90e2b92fd16d64ff6a960e05204f67ed9bce6d4e6ccd3cbfe  build27.zip" | sha256sum -c -
-          unzip -j build27.zip '*.apk' -d build27
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17717858004/zip" > build28.zip
+          echo "1738ecd16f46a979fae02577622b6866ce5a11f6643c4ffe4050dfdb8c5e6319  build28.zip" | sha256sum -c -
+          unzip -j build28.zip '*.apk' -d build28
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-34' 'build-tools;35.0.0'
           sudo chmod a+rw /dev/kvm
       - uses: reactivecircus/android-emulator-runner@v2
@@ -52,13 +52,13 @@ jobs:
             python3 tests/native/screen_on_ui.py 4.2.3
             bash .github/workflows/prepare-arm64.sh build24/app-release.apk
             python3 tests/native/translation_ui.py 24
-            bash .github/workflows/prepare-arm64.sh build27/app-release.apk
-            bash tests/native/gta_emulator.sh 27
+            bash .github/workflows/prepare-arm64.sh build28/app-release.apk
+            bash tests/native/gta_emulator.sh 28
             bash .github/workflows/prepare-arm64.sh current/app-release.apk
             bash tests/native/history_emulator.sh
-            bash tests/native/gta_emulator.sh 28
+            bash tests/native/gta_emulator.sh 29
             python3 tests/native/screen_on_ui.py 4.3.0 || { adb logcat -d -b crash | head -80; adb logcat -d | grep -Ei 'psaltyazicevirmen|ReactNativeJS|FATAL EXCEPTION' | tail -45; exit 1; }
-            python3 tests/native/translation_ui.py 28
+            python3 tests/native/translation_ui.py 29
       - uses: actions/upload-artifact@v4
         if: always()
         with:

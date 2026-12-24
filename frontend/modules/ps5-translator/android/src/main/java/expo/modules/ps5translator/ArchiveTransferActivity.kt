@@ -20,7 +20,7 @@ class ArchiveTransferActivity : Activity() {
     val chooser = Intent(if (transfer.enabledExport) Intent.ACTION_CREATE_DOCUMENT else Intent.ACTION_OPEN_DOCUMENT)
       .setType(if (transfer.report != null) "text/plain" else if (transfer.enabledExport) "application/json" else "*/*")
       .addCategory(Intent.CATEGORY_OPENABLE)
-    if (transfer.enabledExport) chooser.putExtra(Intent.EXTRA_TITLE, if (transfer.report != null) "PS5-Tani-28.txt" else "PS5-Cevirmen-Arsiv-v1.json")
+    if (transfer.enabledExport) chooser.putExtra(Intent.EXTRA_TITLE, if (transfer.report != null) "PS5-Tani-29.txt" else "PS5-Cevirmen-Arsiv-v1.json")
     try {
       @Suppress("DEPRECATION")
       startActivityForResult(chooser, 1)

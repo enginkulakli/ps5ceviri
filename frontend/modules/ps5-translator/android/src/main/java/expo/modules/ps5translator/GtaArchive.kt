@@ -104,11 +104,16 @@ internal class GtaSession {
   private val trace = ArrayDeque<String>()
   private val start = System.nanoTime()
   private val openings = AtomicLong()
-  @Volatile var tracing = false
+  @Volatile var tracing = true
     private set
+  // Keep only numeric events in RAM. Starting an export or resuming the
+  // recorder must not erase the activity that led the user to open it.
+  init { event("SESSION_START") }
   @Synchronized fun configure(on: Boolean) {
-    if (on) { trace.clear(); openings.set(0) }
+    if (tracing == on) return
+    if (!on) event("TRACE_PAUSE")
     tracing = on
+    if (on) event("TRACE_RESUME")
   }
   // Closed vocabulary at call sites. No OCR, translations, endpoints or exception messages.
   @Synchronized fun record(code: String, a: Int, b: Int, c: Int, d: Int) {
@@ -122,7 +127,7 @@ internal class GtaSession {
   }
   fun diagnostic(): String {
     val copy = synchronized(this) { trace.toList() }
-    return "PS5 4.3.0 (28) "+snapshot()+"\nms,opening,event,a,b,c,d\n"+copy.joinToString("\n")
+    return "PS5 4.3.0 (29) "+snapshot()+"\nms,opening,event,a,b,c,d\n"+copy.joinToString("\n")
   }
   fun hit() { hits.incrementAndGet() }
   fun learnedHit() { learned.incrementAndGet() }
@@ -141,7 +146,7 @@ internal class GtaSession {
   fun snapshot(): String = JSONObject().put("hits",hits.get()+learned.get()).put("online",online.get())
     .put("baseHits",hits.get()).put("learnedHits",learned.get()).put("ram",ram.get())
     .put("http",http.get()).put("retries",retries.get()).put("plates",plates.get())
-    .put("rejected",rejected.get()).put("tracing",if (tracing) 1L else 0L)
+    .put("events",synchronized(this) { trace.size }).put("rejected",rejected.get()).put("tracing",if (tracing) 1L else 0L)
     .put("added",added.get()).put("failures",failures.get()).toString()
 }
 

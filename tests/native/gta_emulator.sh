@@ -2,8 +2,8 @@
 set -euo pipefail
 [[ "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" == 1 ]]
 tmp=$(mktemp -d)
-version=${1:-28}
-[[ "$version" == 27 || "$version" == 28 ]]
+version=${1:-29}
+[[ "$version" == 28 || "$version" == 29 ]]
 shared=/data/local/tmp/gta-compare-${GITHUB_RUN_ID:-manual}-${GITHUB_RUN_ATTEMPT:-1}
 em="$shared/$version"
 android="$ANDROID_HOME/platforms/android-34/android.jar"
@@ -14,7 +14,7 @@ adb push "$tmp/check.jar" "$em/"
 adb shell chmod 0444 "$em/check.jar"
 apk=$(adb shell pm path com.emergent.psaltyazicevirmen.g218pl | tr -d '\r' | sed -n 's/^package:\(.*\/base.apk\)$/\1/p')
 [[ "$apk" == /data/app/* ]]
-if [[ "$version" == 27 ]]; then
+if [[ "$version" == 28 ]]; then
   trap 'rm -rf "$tmp"' EXIT
   adb shell "CLASSPATH=$em/check.jar:$apk app_process /system/bin GtaStoreCheck $em $apk $version $shared"
   exit

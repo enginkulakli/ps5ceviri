@@ -141,10 +141,13 @@ jobs:
           export NODE_PATH="$RUNNER_TEMP/render/node_modules"
           GTA_FIXTURE="$RUNNER_TEMP/gta.json" node tests/native/gta_tv.cjs &
           auto=$!
+          timeout 100 node tests/native/gta_live.cjs &
+          live=$!
           GTA_FIXTURE="$RUNNER_TEMP/fallback.json" node tests/native/gta_tv.cjs
           wait "$auto"
+          wait "$live"
           (cd companion-tv && node --test tests/*.test.cjs && node tests/render-chat.cjs)
-      - name: Verify ARM64 APK and upgrade signature against build 27
+      - name: Verify ARM64 APK and upgrade signature against build 28
         if: github.ref == 'refs/heads/feature/v4.2.1-smart-bubbles' || github.ref == 'refs/heads/feature/gta-auto-phone'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -152,8 +155,8 @@ jobs:
           set -euo pipefail
           baseline="$RUNNER_TEMP/baseline"
           mkdir -p "$baseline"
-          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17595100330/zip" > "$baseline.zip"
-          echo "99c27f50b5f5f3e90e2b92fd16d64ff6a960e05204f67ed9bce6d4e6ccd3cbfe  $baseline.zip" | sha256sum -c -
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17717858004/zip" > "$baseline.zip"
+          echo "1738ecd16f46a979fae02577622b6866ce5a11f6643c4ffe4050dfdb8c5e6319  $baseline.zip" | sha256sum -c -
           unzip -q "$baseline.zip" -d "$baseline"
           old=$(find "$baseline" -type f -name '*.apk' -print -quit)
           apk=frontend/android/app/build/outputs/apk/release/app-release.apk
@@ -164,7 +167,7 @@ jobs:
             "$tools/apksigner" verify --verbose "$file"
             "$tools/aapt" dump badging "$file" > "$file.badging"
           done
-          echo "0dc5e6bcf6125e91921527f57030a1f7add9fa213d45941eca08d0fc26fe0fe6  $old" | sha256sum -c -
+          echo "85de462b2c95d1a77e1a615d4a6ff0f5280e5cef858289c49dbcf3bc8b801d42  $old" | sha256sum -c -
           java --class-path "$tools/lib/apksigner.jar" tests/native/VerifyUpgradeSigners.java "$old" "$apk"
           python3 - "$old" "$apk" <<'PYVERIFY'
           import hashlib, pathlib, re, sys, zipfile
@@ -173,8 +176,8 @@ jobs:
               return dict(re.findall(r"(\w+)='([^']*)'", line))
           old, new = sys.argv[1:]
           a, b = metadata(old), metadata(new)
-          assert (a["versionName"], a["versionCode"]) == ("4.3.0", "27"), a
-          assert (b["versionName"], b["versionCode"]) == ("4.3.0", "28"), b
+          assert (a["versionName"], a["versionCode"]) == ("4.3.0", "28"), a
+          assert (b["versionName"], b["versionCode"]) == ("4.3.0", "29"), b
           assert a["name"] == b["name"] == "com.emergent.psaltyazicevirmen.g218pl", "Package changed"
           with zipfile.ZipFile(new) as apk:
               assert {p.split("/")[1] for p in apk.namelist() if p.startswith("lib/") and p.endswith(".so")} == {"arm64-v8a"}

@@ -29,6 +29,7 @@ import expo.modules.ps5translator.core.pixelCrop
 import expo.modules.ps5translator.core.SendStatus
 import expo.modules.ps5translator.core.SubtitleTracker
 import expo.modules.ps5translator.core.SubtitleCaption
+import expo.modules.ps5translator.core.CaptionLease
 import expo.modules.ps5translator.core.TranslationAttempt
 import expo.modules.ps5translator.core.TranslationAttempts
 import expo.modules.ps5translator.core.cleanOcr
@@ -161,7 +162,7 @@ internal class RemoteSubtitlePipeline(
   private var videoWidth = 1280
   private var videoHeight = 720
   private var caption: SubtitleCaption? = null
-  private var publishedUntil = 0L
+  private val captionLease = CaptionLease()
   private var previousOverlay = emptyList<OverlayBox>()
   private val tick = Runnable { reconcile() }
 
@@ -214,6 +215,14 @@ internal class RemoteSubtitlePipeline(
 
   fun configure(next: TranslationOptions, changedKey: Boolean = false) {
     if (next == options && !changedKey) return
+    // While the handset owns the screen, changing the return mode is not a
+    // scene change. Keep the row identities, pending work and the TV layer.
+    if (!changedKey && gta.screen != null &&
+      next.copy(mode=options.mode, region=options.region, exclusions=options.exclusions) == options) {
+      options = next
+      session.event("RETURN_MODE",next.mode.ordinal)
+      return
+    }
     // A subtitle-only edit cannot invalidate a running spatial mode.
     if (!changedKey && options.mode != TranslationMode.SUBTITLE && next.mode == options.mode &&
       next.copy(region = options.region, exclusions = options.exclusions) == options) {
@@ -250,7 +259,7 @@ internal class RemoteSubtitlePipeline(
 
   // Keep the user's selection intact across temporary switches and stream resets.
   private val effectiveMode get() = gta.resolveMode(options.mode)
-  private val smartMode get() = options.system == TranslationSystem.SMART || gta.screen != null
+  private val smartMode get() = options.system == TranslationSystem.SMART || gta.screen != null || fallbackPanel != null
   private val fullScreen get() = effectiveMode == TranslationMode.FULLSCREEN
   private val phoneMode get() = effectiveMode == TranslationMode.PHONE
   private val scanInterval get() = if (fullScreen) maxOf(options.intervalMs, 500) else options.intervalMs
@@ -286,9 +295,28 @@ internal class RemoteSubtitlePipeline(
       }
       if ((prior == null) != (gta.screen == null)) {
         session.event(if (prior==null) "PHONE_IN" else "PHONE_OUT",options.mode.ordinal)
-        resetRecognition()
-        update { it.copy(english = "", turkish = "", ocr = "Görüntü bekleniyor",
-          translation = if (modelReady) engineReady() else it.translation) }
+        val panel = fallbackPanel
+        val active = gta.screen
+        if (panel != null && active != null && panel.overlap(active) >= .70) {
+          // Promote the already visible full-screen chat in place. Invalidate
+          // old full-frame OCR, but never cancel the same message in flight.
+          scanEpoch++
+          fallbackPanel = null
+          lastScreenChatPanel = null
+          nextPhoneAudit = 0L
+          lastScanAt = 0L
+          overlay.clear()
+          smartOverlay.clear()
+          lastScene = null
+          lastLayoutInputs = emptyList()
+          lastLayout = emptyList()
+          session.event("CHAT_HANDOFF")
+          reconcile()
+        } else {
+          resetRecognition()
+          update { it.copy(english = "", turkish = "", ocr = "Görüntü bekleniyor",
+            translation = if (modelReady) engineReady() else it.translation) }
+        }
         gta.screen?.let { tracePanel(it) }
       } else if (gta.screen != prior) {
         gta.screen?.let { tracePanel(it) }
@@ -593,6 +621,7 @@ internal class RemoteSubtitlePipeline(
     // Count RAM reuse once per new visible source, not cache probes from render ticks.
     val keys = sources.mapTo(HashSet(), ::memoryText)
     if (keys == observations) return
+    session.event("SOURCES",effectiveMode.ordinal,keys.size,keys.count { it !in observations },observations.count { it !in keys })
     val ctx=smartCacheContext()
     observations.retainAll(keys)
     visibleTickets.keys.retainAll(keys)
@@ -701,7 +730,7 @@ internal class RemoteSubtitlePipeline(
         live.minOf { it.ttlMs } + now > tvOverlayExpires)) {
         val sentAt = System.nanoTime()
         val clients = ServerController.core.sendOverlay(OverlayMessage(videoWidth, videoHeight, boxes))
-        session.event("TV_OVERLAY",clients,boxes.size,if(changed) 1 else 0)
+        session.event(if (changed) "TV_OVERLAY" else "TV_LEASE",clients,boxes.size,if(changed) 1 else 0)
         if (changed) rememberRows(boxes) { id -> active.firstOrNull { it.id == id }?.text }
         if (ScreenOcrDiagnostics.enabled) ScreenOcrDiagnostics.published(boxes, clients)
         TranslationMetrics.record("websocket", sentAt)
@@ -721,19 +750,21 @@ internal class RemoteSubtitlePipeline(
     tracker.expire(now, options.ttlMs)
     val source = tracker.text
     val requested = tracker.translationSource(now, options.ttlMs)
-    if (requested.isNotEmpty()) requestTranslations(listOf(requested to requested), now)
-    val translated = if (tracker.readyForPublication(now, options.ttlMs)) cache[source] else null
+    val pinned = caption?.takeIf { it.source == source }
+    if (requested.isNotEmpty() && requested != pinned?.source) requestTranslations(listOf(requested to requested), now)
+    val translated = pinned?.text ?: if (tracker.readyForPublication(now, options.ttlMs)) cache[source] else null
     val previous = caption
     val shown = SubtitleCaption.select(previous, source, translated, tracker.seenAt,
       now, options.ttlMs, options.minimumMs)
     caption = shown
     if (shown == null) {
-      if (previous != null) ServerController.core.clearIfCurrent(previous.text)
-      if (previous != null || source.isEmpty()) update { it.copy(turkish = "", english = source) }
-    } else if (shown !== previous || (shown.source == source &&
-        shown.until > publishedUntil && now >= publishedUntil - minOf(options.ttlMs / 2, options.intervalMs + 200L))) {
-      publishCaption(shown, now)
-    }
+      if (previous != null) {
+        captionLease.clear()
+        ServerController.core.clearIfCurrent(previous.text)
+        session.event("TV_CLEAR")
+        update { it.copy(turkish = "", english = source) }
+      }
+    } else if (captionLease.due(shown, now)) publishCaption(shown, now)
     listOfNotNull(shown?.until, (tracker.seenAt + options.ttlMs).takeIf { source.isNotEmpty() })
       .minOrNull()?.let { scheduleAt(it, now) }
   }
@@ -752,7 +783,7 @@ internal class RemoteSubtitlePipeline(
       val started = System.nanoTime()
       val boxes = lastLayout.map { it.copy(ttlMs = PhoneScreen.LEASE_MS) }
       val clients = ServerController.core.sendOverlay(OverlayMessage(videoWidth, videoHeight, boxes))
-      session.event("TV_OVERLAY",clients,boxes.size,if(changed) 1 else 0)
+      session.event(if (changed) "TV_OVERLAY" else "TV_LEASE",clients,boxes.size,if(changed) 1 else 0)
       TranslationMetrics.record("websocket", started)
       if (changed) {
         if (clients > 0) visible.filter { item ->
@@ -772,24 +803,24 @@ internal class RemoteSubtitlePipeline(
     val visible = smartPhone.visible()
     requestTranslationsSmart(smartPhone.translationRequests(), now)
     val inputs = visible.mapNotNull { item ->
-      item.translated?.let { OverlayBox(item.id, it, gta.sideAnchor(item.rect), 0, item.bubble) }
+      item.translated?.let { OverlayBox(item.id + 1000000L, it, gta.sideAnchor(item.rect), 0, item.bubble) }
     }
-    val changed = inputs != lastLayoutInputs
+    val changed = inputs != lastLayoutInputs || (inputs.isEmpty() && previousOverlay.isNotEmpty())
     if (changed) {
       lastLayoutInputs = inputs
-      val chatIds = visible.filter { it.bubble != null }.mapTo(hashSetOf()) { it.id }
+      val chatIds = visible.filter { it.bubble != null }.mapTo(hashSetOf()) { it.id + 1000000L }
       lastLayout = if (gta.screen != null) inputs.sortedBy { it.id } else phoneLayout.arrangeAnchored(inputs, chatIds)
     }
     if (changed || (lastLayout.isNotEmpty() && now >= tvOverlayExpires)) {
       val started = System.nanoTime()
       val boxes = lastLayout.map { it.copy(ttlMs = PhoneScreen.LEASE_MS) }
       val clients = ServerController.core.sendOverlay(OverlayMessage(videoWidth, videoHeight, boxes, phone = true))
-      session.event("TV_OVERLAY",clients,boxes.size,if(changed) 1 else 0)
+      session.event(if (changed) "TV_OVERLAY" else "TV_LEASE",clients,boxes.size,if(changed) 1 else 0)
       TranslationMetrics.record("websocket", started)
       if (changed) {
-        rememberRows(boxes) { id -> visible.firstOrNull { it.id == id }?.source }
+        rememberRows(boxes) { id -> visible.firstOrNull { it.id + 1000000L == id }?.source }
         if (clients > 0) visible.filter { item ->
-          item.translated != null && previousOverlay.none { it.id == item.id && it.text == item.translated }
+          item.translated != null && previousOverlay.none { it.id == item.id + 1000000L && it.text == item.translated }
         }.forEach { item -> detectedAt[memoryText(item.source)]?.let { TranslationMetrics.record("phoneToWebSocket", it) } }
         if (previousOverlay.map { it.text } != boxes.map { it.text }) {
           update { state -> state.copy(turkish = boxes.joinToString(" · ") { it.text }.take(420)) }
@@ -839,7 +870,7 @@ internal class RemoteSubtitlePipeline(
     if (changed || (inputs.isNotEmpty() && now >= tvOverlayExpires)) {
       val boxes=lastLayout.map { it.copy(ttlMs=if(pure) PhoneScreen.LEASE_MS else screenTtl) }
       val clients=ServerController.core.sendOverlay(OverlayMessage(videoWidth,videoHeight,boxes,phone=pure))
-      session.event("TV_SCREEN_CHAT",clients,rows.size,normal.size,if(changed) 1 else 0)
+      session.event(if (changed) "TV_SCREEN_CHAT" else "TV_LEASE",clients,rows.size,normal.size,if(changed) 1 else 0)
       if (changed) {
         rememberRows(boxes) { id -> visible.firstOrNull { it.id+1000000L==id }?.source
           ?: others.firstOrNull { it.second.first==id }?.first }
@@ -872,7 +903,7 @@ internal class RemoteSubtitlePipeline(
         live.minOf { it.ttlMs } + now > tvOverlayExpires)) {
       val sentAt = System.nanoTime()
       val clients = ServerController.core.sendOverlay(OverlayMessage(videoWidth, videoHeight, boxes))
-      session.event("TV_OVERLAY",clients,boxes.size,if(changed) 1 else 0)
+      session.event(if (changed) "TV_OVERLAY" else "TV_LEASE",clients,boxes.size,if(changed) 1 else 0)
       if (changed) rememberRows(boxes) { id -> active.firstOrNull { it.id == id }?.text }
       if (ScreenOcrDiagnostics.enabled) ScreenOcrDiagnostics.published(boxes, clients)
       TranslationMetrics.record("websocket", sentAt)
@@ -894,21 +925,23 @@ internal class RemoteSubtitlePipeline(
     smartTracker.expire(now, options.ttlMs)
     val source = smartTracker.text
     val requested = smartTracker.translationSource(now, options.ttlMs)
-    if (requested.isNotEmpty()) {
+    val pinned = caption?.takeIf { it.source == source }
+    if (requested.isNotEmpty() && requested != pinned?.source) {
       requestTranslationsSmart(listOf(requested to SmartTextMatcher.canonicalKey(requested)), now)
     }
-    val translated = if (smartTracker.readyForPublication(now, options.ttlMs)) smartCache.lookup(ctx, source) else null
+    val translated = pinned?.text ?: if (smartTracker.readyForPublication(now, options.ttlMs)) smartCache.lookup(ctx, source) else null
     val previous = caption
     val shown = SubtitleCaption.select(previous, source, translated, smartTracker.seenAt,
       now, options.ttlMs, options.minimumMs)
     caption = shown
     if (shown == null) {
-      if (previous != null) ServerController.core.clearIfCurrent(previous.text)
-      if (previous != null || source.isEmpty()) update { it.copy(turkish = "", english = source) }
-    } else if (shown !== previous || (shown.source == source &&
-        shown.until > publishedUntil && now >= publishedUntil - minOf(options.ttlMs / 2, options.intervalMs + 200L))) {
-      publishCaption(shown, now)
-    }
+      if (previous != null) {
+        captionLease.clear()
+        ServerController.core.clearIfCurrent(previous.text)
+        session.event("TV_CLEAR")
+        update { it.copy(turkish = "", english = source) }
+      }
+    } else if (captionLease.due(shown, now)) publishCaption(shown, now)
     listOfNotNull(shown?.until, (smartTracker.seenAt + options.ttlMs).takeIf { source.isNotEmpty() })
       .minOrNull()?.let { scheduleAt(it, now) }
   }
@@ -1016,11 +1049,10 @@ internal class RemoteSubtitlePipeline(
 
   private fun publishCaption(shown: SubtitleCaption, now: Long) {
     if (shown.sentAt == 0L) RecentTranslations.record(context.noBackupFilesDir, listOf(shown.source to shown.text))
-    val server = ServerController.core
-    val remaining = (shown.until - now).coerceAtLeast(1)
     val started = System.nanoTime()
-    if (!server.refresh(shown.text, remaining)) {
-      val result = server.send(shown.text, force = true, ttlMs = remaining)
+    val result = captionLease.publish(ServerController.core, shown, now, options.intervalMs)
+    if (result == null) session.event("TV_CAPTION_LEASE")
+    else {
       session.event("TV_CAPTION",result.clients,result.status.ordinal)
       traceDelivery(shown.source,0L)
       if (result.status == SendStatus.SENT) {
@@ -1032,7 +1064,6 @@ internal class RemoteSubtitlePipeline(
       }
     }
     TranslationMetrics.record("websocket", started)
-    publishedUntil = shown.until
     shown.sentAt = now
   }
 
@@ -1158,10 +1189,13 @@ internal class RemoteSubtitlePipeline(
     smartPhone.clear()
     phoneLayout.clear()
     hud.clear()
-    caption?.let { ServerController.core.clearIfCurrent(it.text) }
+    caption?.let { ServerController.core.clearIfCurrent(it.text); session.event("TV_CLEAR") }
     caption = null
-    publishedUntil = 0L
-    ServerController.core.sendOverlay(OverlayMessage(videoWidth, videoHeight, emptyList()))
+    captionLease.clear()
+    if (previousOverlay.isNotEmpty()) {
+      val clients = ServerController.core.sendOverlay(OverlayMessage(videoWidth, videoHeight, emptyList()))
+      session.event("TV_CLEAR_ROWS",clients,previousOverlay.size)
+    }
     previousOverlay = emptyList()
     lastLayoutInputs = emptyList()
     lastLayout = emptyList()

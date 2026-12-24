@@ -117,7 +117,8 @@ internal object ScreenChat {
     val small = rows.filter { it.rect.w in .009.. .285 && it.rect.h in .006.. .065 && it.text.any(Char::isLetter) }
     if (small.isEmpty()) return null
     val rails = hint?.takeIf { p -> small.any { inside(it.rect,p) } }
-      ?: locate(frame, small,previous) ?: return null
+      ?: locate(frame,small,previous)
+      ?: lightColumn(frame,small,previous) ?: return null
     // Reflections can cut off one end of the rails. Recover a tightly spaced
     // stack of text still fully inside the horizontal phone column.
     val column = rows.filter { it.rect.x >= rails.x-.009 && it.rect.right <= rails.right+.009 &&
@@ -147,6 +148,50 @@ internal object ScreenChat {
     val messages = reader.messages(local)
     if (messages.isEmpty()) return null
     return Result(panel,messages,rows.filterNot { inside(it.rect,panel) })
+  }
+
+  // Full-screen fallback independent of the small detector. OCR proposes
+  // the column, then high-resolution samples verify the two thin rim lines.
+  // Allow the rim to lean and momentarily blend into a light background.
+  private fun lightColumn(f: OcrFrame, rows: List<OcrLine>, previous: FrameRect?): FrameRect? {
+    val dx = maxOf(1,f.width/400)
+    val step = maxOf(1,f.height/120)
+    fun edge(x: Int,y: Int,dir: Int): Boolean {
+      val inner = f.light(x+dir*dx*2,y)
+      return inner >= 145 && inner-minOf(f.light(x,y),f.light(x-dir*dx,y)) >= 18
+    }
+    fun supported(p: FrameRect): Boolean {
+      var count = 0
+      val line = (p.x*f.width).roundToInt()
+      val end = (p.right*f.width).roundToInt()
+      for (i in 1..16) {
+        val y = ((p.y+p.h*i/17)*f.height).roundToInt()
+        if ((-5..5).any { edge(line+it*dx,y,1) } &&
+            (-5..5).any { edge(end+it*dx,y,-1) }) count++
+      }
+      return count >= 9
+    }
+    if (previous!=null && rows.any { inside(it.rect,previous) } && supported(previous)) return previous
+    // An aligned stack is only a proposal. Reject menus and captions lacking
+    // both a compact bright header and distinct sides along the body.
+    for (row in rows.sortedByDescending { it.rect.w }.take(12)) {
+      val r = row.rect
+      if (r.w !in .045.. .225) continue
+      val x = (r.cx*f.width).roundToInt()
+      for (y in step*5 until f.height*2/5 step maxOf(1,step/2)) {
+        if (y >= r.y*f.height) break
+        for (shift in -6..6) {
+          val cx = x + shift*f.width/100
+          if (cx !in f.width/8..f.width*7/8 || f.light(cx,y)>130) continue
+          if ((-2..2).any { f.light(cx+it*dx,y)>145 }) continue
+          if ((-4..4).any { f.light(cx+it*dx,y-2*step)<150 || f.light(cx+it*dx,y+2*step)<150 }) continue
+          if (f.light(cx-10*dx,y)<150 || f.light(cx+10*dx,y)<150) continue
+          val p = FrameRect(cx.toDouble()/f.width-.11,y.toDouble()/f.height+.016,.23,.61)
+          if (p.bottom<=1 && inside(r,p) && supported(p)) return p
+        }
+      }
+    }
+    return null
   }
 
   // Find long paired edges in either polarity, allowing interruption by scrolling.

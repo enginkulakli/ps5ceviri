@@ -49,7 +49,8 @@ internal class SmartPhoneTracker(
     .map { it.source to it.canonicalKey }.distinctBy { it.second }.toList()
 
   private fun sameMessage(a: String, b: String): Boolean =
-    if (stableChat) SmartTextMatcher.areEquivalent(a.replace('\n', ' '), b.replace('\n', ' '))
+    if (a == b) true
+    else if (stableChat) SmartTextMatcher.areEquivalent(a.replace('\n', ' '), b.replace('\n', ' '))
     else SmartTextMatcher.areEquivalent(a, b)
 
   // Regional OCR may return individual lines from a formerly solid bubble.
@@ -188,6 +189,24 @@ internal class SmartPhoneTracker(
       if (dupIdx < 0) deduped.add(det)
       else if (det.text.length > deduped[dupIdx].text.length) deduped[dupIdx] = det
     }
+    // An audit of the very same rows is evidence of visibility only.
+    // Keep the original boxes and paint even if bubble contrast fluctuated.
+    if (stableChat && (scan == null || scan.full) && blocks.isNotEmpty() &&
+      deduped.size == blocks.size && blocks.indices.all { i ->
+        val row = deduped[i]
+        val old = blocks[i]
+        old.source == row.text && abs(old.rect.y-row.rect.y)<.012 &&
+          abs(old.rect.cx-row.rect.cx)<.025 && abs(old.rect.h-row.rect.h)<.018
+      }) {
+      blocks = blocks.map { it.copy(verifiedAt=now, missed=0, snapshot=scan?.image ?: it.snapshot,
+        translated=it.translated ?: cacheLookup(it.source)) }
+      if (scan != null) {
+        reference = scan.image
+        lastFullAt = now
+        unreliableSince = null
+      }
+      return
+    }
     if (stableChat) restoreRows(deduped, scan)
     val incoming = deduped.take(maxMessages)
 
@@ -211,7 +230,7 @@ internal class SmartPhoneTracker(
         val sameLane = abs(old.rect.cx - det.rect.cx) <= maxOf(.065, minOf(old.rect.w, det.rect.w) * .40)
         val verticalScroll = sameLane && abs(old.rect.cy - det.rect.cy) <= 0.42
         val exactCanon = old.canonicalKey == SmartTextMatcher.canonicalKey(det.text)
-        if (distance < 0.18 || verticalScroll || (exactCanon && distance < 0.35)) {
+        if (distance < 0.18 || verticalScroll || (exactCanon && (distance < 0.35 || (stableChat && sameLane)))) {
           Match(index, old, distance + if (exactCanon) 0.0 else 0.08)
         } else null
       }
@@ -251,7 +270,7 @@ internal class SmartPhoneTracker(
         next.add(
           contentMatch.copy(
             rect = smoothedRect,
-            bubble = if (stableChat) contentMatch.bubble ?: det.bubble else det.bubble?.let { b ->
+            bubble = if (stableChat) contentMatch.bubble else det.bubble?.let { b ->
               val previous = contentMatch.bubble
               val side = if (b.lane == Lane.UNKNOWN) previous?.lane ?: Lane.UNKNOWN else b.lane
               // Freeze small decoder colour fluctuations against the last published swatch.
@@ -312,7 +331,9 @@ internal class SmartPhoneTracker(
           (stableChat || before.bubble != null) && abs(before.rect.cy - incoming[index].rect.cy) > .02
         }) continue
       val samePixels = scan != null && old.snapshot != null && scan.image.regionSimilar(old.snapshot, old.rect)
-      if (stableChat && samePixels && old.missed == 0) {
+      if (stableChat && samePixels && old.translated != null && scan?.image?.regionKey(old.rect) == old.snapshot?.regionKey(old.rect)) {
+        next.add(old.copy(verifiedAt = now, missed = 0))
+      } else if (stableChat && samePixels && old.missed == 0) {
         next.add(old.copy(verifiedAt = now, missed = 1))
       } else if (samePixels && old.missed == 0 && scan?.full == false) {
         next.add(old.copy(verifiedAt = now, missed = 0))

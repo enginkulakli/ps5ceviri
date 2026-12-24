@@ -71,8 +71,8 @@ public final class GtaStoreCheck {
         while((n=in.read(buf))!=-1) out.write(buf,0,n);
       }
     }
-    boolean baseline="27".equals(args[2]);
-    if (!baseline) try(ZipFile apk=new ZipFile(args[1])) {
+    boolean baseline="28".equals(args[2]);
+    try(ZipFile apk=new ZipFile(args[1])) {
       for (String name : new String[]{"gta28.bin","gta28.bits"}) {
         try(InputStream raw=apk.getInputStream(apk.getEntry("assets/"+name));
             InputStream in=name.endsWith(".bin")?new GZIPInputStream(raw):raw;
@@ -93,7 +93,7 @@ public final class GtaStoreCheck {
     bench(compare,cls.getMethod("find",String.class),args[2]);
     ((Closeable)compare).close();
     if (baseline) { System.exit(0); return; }
-    System.out.println("GTA 27 learned row reopened by installed 28");
+    System.out.println("GTA 28 learned row reopened by installed 29");
     session=stats.getConstructor().newInstance();
     Object store=ctor.newInstance(base,extra);
     Method counts=cls.getMethod("counts"), find=cls.getMethod("find",String.class);
@@ -120,7 +120,12 @@ public final class GtaStoreCheck {
     require(end.getInt("added")==1 && end.getInt("total")==115892);
     require(live.getInt("hits")==2 && live.getInt("online")==1 && live.getInt("added")==1);
     require(live.getInt("baseHits")==1 && live.getInt("learnedHits")==1 && live.getInt("http")==1);
+    String initial=(String)stats.getMethod("diagnostic").invoke(session);
+    require(initial.contains("4.3.0 (29)") && initial.contains(",HTTP_SEND,1,") && initial.contains(",ONLINE_OK,1,"));
+    stats.getMethod("configure",Boolean.TYPE).invoke(session,false);
     stats.getMethod("configure",Boolean.TYPE).invoke(session,true);
+    require(((String)stats.getMethod("diagnostic").invoke(session)).contains(",HTTP_SEND,1,"));
+    System.out.println("29 trace retained real HTTP_SEND and ONLINE_OK through stop/start");
     for(int i=0;i<1610;i++)stats.getMethod("record",String.class,Integer.TYPE,Integer.TYPE,Integer.TYPE,Integer.TYPE)
         .invoke(session,"SQL_absent",i,0,0,0);
     stats.getMethod("configure",Boolean.TYPE).invoke(session,false);

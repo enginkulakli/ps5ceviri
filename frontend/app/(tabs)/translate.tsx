@@ -20,7 +20,7 @@ import { makeStyles, useTheme } from "@/src/theme";
 export default function TranslateScreen() {
   const styles = useStyles();
   const { settings, ready, update } = useSettings();
-  const [version, setVersion] = useState("");
+  const [version, setVersion] = useState("v4.3.0 (29)");
   useEffect(() => {
     if (!hasNative("getInstalledVersionLabel")) return;
     let mounted = true;
@@ -70,7 +70,7 @@ export default function TranslateScreen() {
     enabled: hasNative("getGtaSession"),
     queryFn: async () => JSON.parse(await nativeModule!.getGtaSession()) as {
       baseHits: number; learnedHits: number; online: number; added: number; failures: number;
-      ram: number; http: number; plates: number; tracing: number; retries: number; rejected: number;
+      ram: number; http: number; plates: number; events: number; tracing: number; retries: number; rejected: number;
     },
     refetchInterval: 1000,
   });
@@ -127,7 +127,7 @@ export default function TranslateScreen() {
             catch { Alert.alert("Tanılama dosyası yazılamadı."); }
           }} />
         </View>}
-        {!!gta?.tracing && <Text style={styles.meta}>Son 1.600 olay bellekte tutulur. Oturum değişmeden dışa aktar. Metin, görüntü ve anahtar kaydedilmez.</Text>}
+        <Text style={styles.meta}>Tanılama {gta?.events ?? 0} / 1.600 olay · {gta?.tracing ? "Kayıt açık" : "Kayıt durdu"}. Oturum değişmeden dışa aktar. Metin, görüntü ve anahtar kaydedilmez.</Text>
       </Card>
       <SectionTitle title="Canlı altyazı" />
       <Card testID="current-subtitle-card">

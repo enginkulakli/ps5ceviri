@@ -40,6 +40,10 @@ internal class GtaPhoneDetector {
         pixels[y*W+x] = yPlane.get(row + (2*x+1)*width/(2*W)*pixelStride).toInt() and 255
       }
     }
+    lightHandset()?.let {
+      reason = "LIGHT_HANDSET"
+      return it
+    }
     reason = "NO_RAILS"
     var best: Hit? = null
     var ambiguous = false
@@ -92,6 +96,70 @@ internal class GtaPhoneDetector {
       else -> "LOW_VOTES"
     }
     return if (ambiguous) null else best
+  }
+
+  // A light bezel on bright pavement has no continuous dark rails. The earpiece
+  // is a short dark slot surrounded by a light header. Require a portrait body
+  // with two persistent contours below it, not merely a horizontal text stroke.
+  private fun lightHandset(): Hit? {
+    var best: Hit? = null
+    var budget = 12
+    for (y in 7..H-75) {
+      val row = y*W
+      for (cx0 in 26 until W-26) {
+        val i = row+cx0
+        if (pixels[i] > 140 || pixels[i-1]-pixels[i] < 32) continue
+        var len = 1
+        while (len <= 12 && pixels[i+len] < 150) len++
+        if (len !in 5..12 || pixels[i+len] < 158) continue
+        val cx = cx0+len/2
+        if (cx !in 33 until W-33) continue
+        var surround = 0
+        for (k in -16..16) {
+          if (pixels[row+cx+k-2*W] >= 158) surround++
+          if (pixels[row+cx+k+2*W] >= 158) surround++
+        }
+        if (surround < 59) continue
+        if (--budget < 0) return best
+        var left = 0
+        var right = 0
+        var light = 0
+        var last = 0
+        for (dy in 5..minOf(105,H-y-2) step 2) {
+          val p = row+dy*W+cx
+          var l = false
+          var r = false
+          for (k in 19..32) {
+            if (pixels[p-k+2]-pixels[p-k] >= 21) l = true
+            if (pixels[p+k-2]-pixels[p+k] >= 21) r = true
+          }
+          if (l) left++
+          if (r) right++
+          if (l && r) last = dy
+          if (pixels[p-16] >= 155 || pixels[p+16] >= 155) light++
+        }
+        if (minOf(left,right)<24 || light<29 || last<68) continue
+        // Prefer the centred home indicator. Require stronger rails when it
+        // is hidden. Wide message bands cannot be a home indicator.
+        var height = 0
+        for (dy in 77..minOf(102,H-y-3)) {
+          val p = row+dy*W+cx
+          if (pixels[p-9]<148 || pixels[p+10]<148) continue
+          var dark = 0
+          for (k in -5..6) if (pixels[p+k]<145 && pixels[p+k+2*W]-pixels[p+k]>38) dark++
+          if (dark in 3..8) { height=dy; break }
+        }
+        if (height == 0 && (minOf(left,right)<30 || last<80)) continue
+        val span = if (height==0) minOf(91,H-y-2) else height
+        val half = (span*.31).roundToInt()
+        val box = FrameRect((cx-half).toDouble()/W,(y+3.0)/H,(2*half+2.0)/W,(span-5.0)/H)
+        val candidate = Hit(box,true,true,true,false, minOf(100,minOf(left,right)*200/span))
+        val prior = best
+        if (prior != null && prior.screen.distance(box)>.10) return null
+        if (prior == null || candidate.continuity > prior.continuity) best = candidate
+      }
+    }
+    return best
   }
 
   private fun value(x: Int, y: Int) = pixels[y*W+(x+offsets[y]).coerceIn(0,W-1)]

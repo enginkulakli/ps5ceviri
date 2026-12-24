@@ -33,7 +33,7 @@ internal class SmartSubtitleTracker(
     consecutiveMisses = 0
 
     // If equivalent to the currently displayed subtitle, keep existing translation & extend lifetime.
-    if (text.isNotEmpty() && SmartTextMatcher.areEquivalent(text, normalized)) {
+    if (text == normalized || (text.isNotEmpty() && SmartTextMatcher.areEquivalent(text, normalized))) {
       seenAt = now
       candidate = ""
       count = 0
