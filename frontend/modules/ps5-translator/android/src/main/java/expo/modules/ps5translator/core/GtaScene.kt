@@ -246,6 +246,20 @@ internal object ScreenChat {
   fun anchor(panel: FrameRect, local: FrameRect) =
     FrameRect(panel.x,panel.y+local.y*panel.h,panel.w,local.h*panel.h)
 
+  // The TV computes its maximum font size from the supplied line count.
+  // A paragraph may wrap differently in Turkish. Give it spare height up to
+  // the next anchor (clamped by the TV), with an opaque high-contrast fill.
+  fun readable(box: OverlayBox): OverlayBox {
+    val paint = box.bubble
+    val rgb = paint?.rgb ?: 0x102138
+    val luma = ((rgb shr 16 and 255)*299+(rgb shr 8 and 255)*587+(rgb and 255)*114)/1000
+    val background = if (luma in 96..175) 0x102138 else rgb
+    val lines = ((box.text.length+29)/30).coerceIn(1,8)
+    val height = minOf(1.0-box.rect.y,maxOf(box.rect.h,lines*.027))
+    return box.copy(rect=box.rect.copy(h=height),
+      bubble=Bubble(background,paint?.lane ?: Lane.LEFT,minOf(lines,paint?.lines ?: 1)))
+  }
+
   // Tizen 3.3.2 interprets phone=true as applying to every block. For mixed
   // frames preposition only phone rows and preserve normal HUD coordinates.
   fun beside(panel: FrameRect, local: FrameRect, left: Boolean = panel.cx>=.5,

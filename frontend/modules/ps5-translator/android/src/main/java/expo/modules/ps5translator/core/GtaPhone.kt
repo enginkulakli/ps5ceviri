@@ -44,6 +44,10 @@ internal class GtaPhoneDetector {
       reason = "LIGHT_HANDSET"
       return it
     }
+    backlitHandset()?.let {
+      reason = "BACKLIT_PHONE"
+      return it
+    }
     reason = "NO_RAILS"
     var best: Hit? = null
     var ambiguous = false
@@ -158,6 +162,59 @@ internal class GtaPhoneDetector {
         if (prior != null && prior.screen.distance(box)>.10) return null
         if (prior == null || candidate.continuity > prior.continuity) best = candidate
       }
+    }
+    return best
+  }
+
+  // At night the bezel itself can be darker than the daylight slot threshold.
+  // Match a short local dip in a uniform header, then verify the illuminated
+  // screen below it. A photo may fill most of the centre of the display.
+  private fun backlitHandset(): Hit? {
+    var best: Hit? = null
+    var budget = 12
+    for (y in 7..H-80) for (x in 33 until W-33) {
+      val p = y*W+x
+      val ink = pixels[p]
+      if (ink > 147 || pixels[p-5]-ink < 26 || pixels[p+5]-ink < 26) continue
+      val shade = minOf(pixels[p-10],pixels[p+10],pixels[p-2*W],pixels[p+2*W])
+      if (shade-ink < 23 || pixels[p-2] > shade-16 || pixels[p+2] > shade-16) continue
+      if (abs(pixels[p-10]-pixels[p+10])>32) continue
+      var rim = 0
+      for (dx in -15..15) {
+        if (abs(pixels[p+dx-2*W]-shade)<38) rim++
+        if (abs(pixels[p+dx+2*W]-shade)<38) rim++
+      }
+      if (rim < 52) continue
+      if (--budget < 0) return best
+      var pairs = 0
+      var top = 0
+      var bottom = 0
+      var half = 0
+      for (dy in 3..minOf(106,H-y-1) step 2) {
+        val row = p+dy*W
+        fun rail(sign: Int): Int {
+          for (k in 18..30) {
+            val outer = row+sign*k
+            if (pixels[outer-sign*2] >= 169 && pixels[outer-sign*2]-pixels[outer] >= 27) return k
+          }
+          return 0
+        }
+        val l = rail(-1)
+        val r = rail(1)
+        if (l==0 || r==0 || abs(l-r)>9) continue
+        if (top==0) top=dy
+        bottom=dy
+        pairs++
+        half+=l+r
+      }
+      if (top !in 3..11 || bottom-top < 70 || pairs*5 < (bottom-top)*2) continue
+      val radius = (half+pairs)/(2*pairs)+2
+      if (radius*2.0/(bottom-top) !in .40.. .69) continue
+      val panel = FrameRect((x-radius).toDouble()/W,(y+top-1.0)/H,
+        2.0*radius/W,(bottom-top+2.0)/H)
+      if (best != null && best.screen.distance(panel)>.10) return null
+      val score = minOf(100,200*pairs/(bottom-top+2))
+      if (best==null || score>best.continuity) best=Hit(panel,true,true,true,false,score)
     }
     return best
   }
@@ -323,8 +380,12 @@ internal class GtaPhoneGate {
       misses = 0
       support = now
       if (strong || detailed) lastGood = now
-      if ((strong || detailed) && (old.distance(box) > .009 ||
-          abs(old.w-box.w) > .015 || abs(old.h-box.h) > .018)) screen = box
+      // Hold the crop across two rows of quantisation noise. The bottom
+      // rail can be hidden by a prompt while the header remains stationary.
+      val fixedTop = abs(old.cx-box.cx) <= .014 && abs(old.y-box.y) <= .016 &&
+        abs(old.w-box.w) <= .016
+      val clipped = fixedTop && old.h-box.h in .03.. .12
+      if ((strong || detailed) && !clipped && (!fixedTop || abs(old.h-box.h) > .029)) screen = box
       return
     }
     if (!same) clearCandidate()

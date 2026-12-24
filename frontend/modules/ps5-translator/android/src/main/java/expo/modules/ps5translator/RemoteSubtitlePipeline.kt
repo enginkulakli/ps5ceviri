@@ -14,6 +14,7 @@ import expo.modules.ps5translator.core.DetectedText
 import expo.modules.ps5translator.core.FrameRect
 import expo.modules.ps5translator.core.GtaPhoneDetector
 import expo.modules.ps5translator.core.GtaPhoneGate
+import expo.modules.ps5translator.core.RemoteDialogue
 import expo.modules.ps5translator.core.ScreenChat
 import expo.modules.ps5translator.core.VehiclePlate
 import expo.modules.ps5translator.core.overlap
@@ -272,7 +273,9 @@ internal class RemoteSubtitlePipeline(
     val interval = when (effectiveMode) {
       TranslationMode.PHONE -> if (gta.screen != null) 200L else PhoneScreen.PROBE_INTERVAL_MS
       TranslationMode.FULLSCREEN -> scanInterval
-      TranslationMode.SUBTITLE -> if (smartMode) smartTracker.nextScanInterval(now) else tracker.nextScanInterval(now)
+      TranslationMode.SUBTITLE -> if (smartMode)
+        RemoteDialogue.interval(options.intervalMs,smartTracker.nextScanInterval(now),smartTracker.recentlyRead(now))
+      else RemoteDialogue.interval(options.intervalMs,tracker.nextScanInterval(now),tracker.recentlyRead(now))
     }
     return !ocrBusy && !gta.uncertain && (lastScanAt == 0L || now - lastScanAt >= interval)
   }
@@ -547,13 +550,13 @@ internal class RemoteSubtitlePipeline(
       session.event("SUBTITLE_OCR",result.textBlocks.size,reading?.text?.length ?: 0,if(reading?.reliable==true) 1 else 0)
       if (smartMode) {
         val changed = smartTracker.observe(reading?.text.orEmpty(), now, reliable = reading?.reliable == true)
-        if (changed) TranslationMetrics.recordDuration("stability", TimeUnit.MILLISECONDS.toNanos(smartTracker.confirmationMs))
+        if (changed) recordAcceptance(smartTracker.confirmationMs)
         rememberDetections(listOf(smartTracker.text, smartTracker.translationSource(now, options.ttlMs)).filter(String::isNotEmpty), frameStarted)
         update { it.copy(ocr = if (reading == null) "Altyazı aranıyor" else "Altyazı okunuyor",
           english = if (changed) smartTracker.text else it.english) }
       } else {
         val changed = tracker.observe(reading?.text.orEmpty(), now, reliable = reading?.reliable == true)
-        if (changed) TranslationMetrics.recordDuration("stability", TimeUnit.MILLISECONDS.toNanos(tracker.confirmationMs))
+        if (changed) recordAcceptance(tracker.confirmationMs)
         rememberDetections(listOf(tracker.text, tracker.translationSource(now, options.ttlMs)).filter(String::isNotEmpty), frameStarted)
         update { it.copy(ocr = if (reading == null) "Altyazı aranıyor" else "Altyazı okunuyor",
           english = if (changed) tracker.text else it.english) }
@@ -561,6 +564,11 @@ internal class RemoteSubtitlePipeline(
     }
     TranslationMetrics.record("comparison", comparison)
     reconcile()
+  }
+
+  private fun recordAcceptance(delay: Long) {
+    TranslationMetrics.recordDuration("stability", TimeUnit.MILLISECONDS.toNanos(delay))
+    session.event("CUE_ACCEPT",delay.toInt(),options.confirmations)
   }
 
   private val minConfidence get() = (0.68 - 0.46 * options.sensitivity).toFloat()
@@ -580,15 +588,23 @@ internal class RemoteSubtitlePipeline(
       return if (region == null) FrameRect(x, y, w, h)
       else FrameRect(region.x + x * region.w, region.y + y * region.h, w * region.w, h * region.h)
     }
+    val full = FrameRect(0.0,0.0,1.0,1.0)
     val candidates = result.textBlocks.flatMapIndexed { group, block ->
       val lines = if (diagnostic != null) JSONArray() else null
       raw?.put(ScreenOcrDiagnostics.text(block.text, normalized(block.boundingBox)).put("lines", lines))
       block.lines.mapNotNull { line ->
         val bounds = line.boundingBox
-        val rect = normalized(bounds)
+        val original = normalized(bounds)
+        // A phone crop is already local. Its bottom-right words are messages.
+        val filtered = original?.let {
+          if (region == null) readLine(line,it,full,width,height)
+          else RemoteDialogue.Line(line.text,it,line.confidence)
+        }
+        val rect = filtered?.box
         val confidence = line.confidence
         val reason = when {
-          bounds == null || rect == null -> "invalid_bounds"
+          bounds == null || original == null -> "invalid_bounds"
+          rect == null -> "controller_prompt"
           bounds.height() < 4 -> "below_minimum_height"
           // Low-confidence short fragments are often icons. Keep plausible words
           // so dark or tiny chat text returned by ML Kit can still reach the TV.
@@ -599,9 +615,9 @@ internal class RemoteSubtitlePipeline(
         lines?.put(ScreenOcrDiagnostics.text(line.text, rect)
           .put("confidence", if (confidence.isFinite()) confidence.toDouble() else JSONObject.NULL)
           .put("state", reason ?: "candidate"))
-        if (reason != null || rect == null) null else {
-          checkLearning(line.text,confidence)
-          OcrLine(line.text, rect, group)
+        if (reason != null || filtered == null) null else {
+          checkLearning(filtered.text,confidence)
+          OcrLine(filtered.text, filtered.box, group)
         }
       }
     }
@@ -641,36 +657,50 @@ internal class RemoteSubtitlePipeline(
     return drop
   }
 
+  private fun readLine(line: Text.Line, rect: FrameRect, crop: FrameRect, width: Int, height: Int): RemoteDialogue.Line? {
+    val original = RemoteDialogue.Line(line.text,rect,line.confidence)
+    val result = RemoteDialogue.withoutPrompt(original,crop) {
+      line.elements.mapNotNull { element ->
+        val b = element.boundingBox ?: return@mapNotNull null
+        RemoteDialogue.Line(element.text,FrameRect(b.left.toDouble()/width,b.top.toDouble()/height,
+          b.width().toDouble()/width,b.height().toDouble()/height),line.confidence)
+      }
+    }
+    if (result !== original) session.event("HUD_DROP",if (result == null) 1 else 0)
+    return result
+  }
+
   private fun subtitleText(result: Text, frame: OcrFrame, now: Long): SubtitleRead? {
     val width=frame.width
     val height=frame.height
     val crop=options.region.let { FrameRect(it.x,it.y,it.width,it.height) }
-    val lines = result.textBlocks.flatMap { it.lines }.filter { line ->
-      val bounds = line.boundingBox ?: return@filter false
-      val text = cleanOcr(line.text)
-      if (text.length !in 2..160 || text.count(Char::isLetter) < 2 ||
-        (line.confidence > 0 && line.confidence < minConfidence) ||
-        bounds.height() < maxOf(7, height / 30)) return@filter false
-      if (rejectPlate(text,FrameRect(bounds.left.toDouble()/width,bounds.top.toDouble()/height,
-        bounds.width().toDouble()/width,bounds.height().toDouble()/height),frame,crop)) return@filter false
+    val lines = result.textBlocks.flatMap { it.lines }.mapNotNull { line ->
+      val b = line.boundingBox ?: return@mapNotNull null
+      if (b.height() < maxOf(7,height/30) || (line.confidence>0 && line.confidence<minConfidence))
+        return@mapNotNull null
+      val raw = FrameRect(b.left.toDouble()/width,b.top.toDouble()/height,
+        b.width().toDouble()/width,b.height().toDouble()/height)
+      val read = readLine(line,raw,crop,width,height) ?: return@mapNotNull null
+      val text = cleanOcr(read.text)
+      val box = read.box
+      if (text.length !in 2..160 || text.count(Char::isLetter)<2 || rejectPlate(text,box,frame,crop))
+        return@mapNotNull null
+      // Damaged prompts can lose every recognisable letter. Do not centre an
+      // isolated right-corner fragment as dialogue even at high confidence.
+      val video = RemoteDialogue.project(box,crop)
+      if (video.cy>.76 && video.cx>.83 && video.w<.24 && box.cx>.75) {
+        session.event("HUD_EDGE")
+        return@mapNotNull null
+      }
+      if (!(line.confidence>=.8f && text.count(Char::isLetter)>=4) &&
+        hud.isStatic(text,box.cx.toFloat(),box.cy.toFloat(),now)) return@mapNotNull null
       checkLearning(text,line.confidence)
-      val x = bounds.exactCenterX() / width
-      if (line.confidence >= .8f && text.count(Char::isLetter) >= 4) return@filter true
-      !hud.isStatic(text, x, bounds.exactCenterY() / height, now)
+      read.copy(text=text)
     }
-    val anchor = lines.minByOrNull { line ->
-      val bounds = line.boundingBox!!
-      kotlin.math.abs(bounds.centerX() - width / 2) * 3 - minOf(bounds.width(), width / 2)
-    } ?: return null
-    val anchorBounds = anchor.boundingBox!!
-    val included = lines.filter { line ->
-      val b = line.boundingBox!!
-      kotlin.math.abs(b.centerX() - anchorBounds.centerX()) <= width / 5 &&
-        kotlin.math.abs(b.centerY() - anchorBounds.centerY()) <= maxOf(b.height(), anchorBounds.height()) * 2
-    }.sortedWith(compareBy({ it.boundingBox!!.top }, { it.boundingBox!!.left })).take(3)
+    val included = RemoteDialogue.select(lines)
+    if (included.isEmpty()) return null
     val source = cleanOcr(included.joinToString("\n") { it.text }).take(420)
-    val reliable = anchorBounds.exactCenterX() / width in .28f.. .72f &&
-      included.all { it.confidence >= .80f && it.boundingBox!!.height() >= maxOf(8, height / 24) }
+    val reliable = RemoteDialogue.reliable(included,height)
     return SubtitleRead(if (smartMode && glossary.split(source).none { it.protected }) dialogue.read(source, now) else source, reliable)
   }
 
@@ -809,7 +839,7 @@ internal class RemoteSubtitlePipeline(
     if (changed) {
       lastLayoutInputs = inputs
       val chatIds = visible.filter { it.bubble != null }.mapTo(hashSetOf()) { it.id + 1000000L }
-      lastLayout = if (gta.screen != null) inputs.sortedBy { it.id } else phoneLayout.arrangeAnchored(inputs, chatIds)
+      lastLayout = if (gta.screen != null) inputs.sortedBy { it.id }.map(ScreenChat::readable) else phoneLayout.arrangeAnchored(inputs, chatIds)
     }
     if (changed || (lastLayout.isNotEmpty() && now >= tvOverlayExpires)) {
       val started = System.nanoTime()
@@ -862,7 +892,7 @@ internal class RemoteSubtitlePipeline(
     if (changed) {
       lastLayoutInputs=inputs
       lastScreenChatPanel=panel
-      val chat = if (pure) rows else ScreenChat.mixed(panel,rows)
+      val chat = if (pure) rows.map(ScreenChat::readable) else ScreenChat.mixed(panel,rows)
       lastLayout=chat + TvOverlayLayout.arrange(normal,retainUnplaced=true).map { placed ->
         if (placed.rect.overlap(panel)>.05) normal.first { it.id==placed.id } else placed
       }

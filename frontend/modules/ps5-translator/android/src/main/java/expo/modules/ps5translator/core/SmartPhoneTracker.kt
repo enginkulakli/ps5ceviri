@@ -65,6 +65,13 @@ internal class SmartPhoneTracker(
       if (parts.size > 1 && sameMessage(old.source, words)) {
         input.removeAll(parts.toSet())
         input.add(DetectedText(old.source, old.rect, old.bubble))
+      } else if (scan != null && scan.full && old.snapshot != null && old.translated != null &&
+        words.length >= 12 && words.length < old.source.length && old.source.contains(words) &&
+        parts.all { it.rect.h < old.rect.h*.90 } &&
+        scan.image.compatible(old.snapshot) && scan.image.regionKey(old.rect)==old.snapshot.regionKey(old.rect)) {
+        // A partial reread of an unchanged paragraph is not a replacement.
+        input.removeAll(parts.toSet())
+        input.add(DetectedText(old.source,old.rect,old.bubble))
       } else if (scan != null && !scan.full && !scan.covers(old.rect) &&
         old.canonicalKey.contains(SmartTextMatcher.canonicalKey(words))) {
         input.removeAll(parts.toSet())

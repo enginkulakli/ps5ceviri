@@ -86,7 +86,7 @@ public final class GtaStoreCheck {
       for(int j=0;j<12;j++){observe.invoke(g,null,t);t+=33;}
       require(resolve.invoke(null,g,after)==after);
     }
-    System.out.println("29 installed resolver: 100 open/close cycles, both main modes, selection changed during chat");
+    System.out.println("30 installed resolver: 100 open/close cycles, both main modes, selection changed during chat");
   }
   public static void main(String[] args) throws Exception {
     File base=new File(args[0],"seed.sqlite"), extra=new File(args[0],"learned.sqlite");
@@ -98,7 +98,7 @@ public final class GtaStoreCheck {
         while((n=in.read(buf))!=-1) out.write(buf,0,n);
       }
     }
-    boolean baseline="28".equals(args[2]);
+    boolean baseline="29".equals(args[2]);
     try(ZipFile apk=new ZipFile(args[1])) {
       for (String name : new String[]{"gta28.bin","gta28.bits"}) {
         try(InputStream raw=apk.getInputStream(apk.getEntry("assets/"+name));
@@ -120,7 +120,7 @@ public final class GtaStoreCheck {
     bench(compare,cls.getMethod("find",String.class),args[2]);
     ((Closeable)compare).close();
     if (baseline) { System.exit(0); return; }
-    System.out.println("GTA 28 learned row reopened by installed 29");
+    System.out.println("GTA 29 learned row reopened by installed 30");
     checkReturnMode();
     session=stats.getConstructor().newInstance();
     Object store=ctor.newInstance(base,extra);
@@ -149,11 +149,11 @@ public final class GtaStoreCheck {
     require(live.getInt("hits")==2 && live.getInt("online")==1 && live.getInt("added")==1);
     require(live.getInt("baseHits")==1 && live.getInt("learnedHits")==1 && live.getInt("http")==1);
     String initial=(String)stats.getMethod("diagnostic").invoke(session);
-    require(initial.contains("4.3.0 (29)") && initial.contains(",HTTP_SEND,1,") && initial.contains(",ONLINE_OK,1,"));
+    require(initial.contains("4.3.0 (30)") && initial.contains(",HTTP_SEND,1,") && initial.contains(",ONLINE_OK,1,"));
     stats.getMethod("configure",Boolean.TYPE).invoke(session,false);
     stats.getMethod("configure",Boolean.TYPE).invoke(session,true);
     require(((String)stats.getMethod("diagnostic").invoke(session)).contains(",HTTP_SEND,1,"));
-    System.out.println("29 trace retained real HTTP_SEND and ONLINE_OK through stop/start");
+    System.out.println("30 trace retained real HTTP_SEND and ONLINE_OK through stop/start");
     for(int i=0;i<1610;i++)stats.getMethod("record",String.class,Integer.TYPE,Integer.TYPE,Integer.TYPE,Integer.TYPE)
         .invoke(session,"SQL_absent",i,0,0,0);
     stats.getMethod("configure",Boolean.TYPE).invoke(session,false);

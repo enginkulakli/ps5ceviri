@@ -13,6 +13,31 @@ const assert = require("node:assert/strict");
     const root = "companion-tv/Ps5AltyaziTV/";
     await page.addStyleTag({path:root + "css/style.css"});
     await page.addScriptTag({path:root + "js/text-overlay.js"});
+    const paragraph = process.env.GTA_FIXTURE + ".long";
+    if (fs.existsSync(paragraph)) {
+      const data = JSON.parse(fs.readFileSync(paragraph,"utf8"));
+      for (const width of [1920,1280]) {
+        await page.setViewportSize({width,height:width*9/16});
+        const font = await page.evaluate(message => {
+          const layer = document.getElementById("textOverlay");
+          const overlay = new window.Ps5TextOverlay(layer,window);
+          if (!overlay.update(message) || layer.children.length!==4) throw Error("paragraph missing");
+          let last = 0;
+          for (const [i,b] of message.blocks.entries()) {
+            const el = layer.children[i], r = el.getBoundingClientRect();
+            if (r.right > b.x*innerWidth || Math.abs(r.y-b.y*innerHeight)>1 || r.top<last ||
+                r.bottom>innerHeight || el.scrollHeight>el.clientHeight || el.scrollWidth>el.clientWidth ||
+                el.textContent!==b.text) throw Error(JSON.stringify({i,b,rect:r.toJSON()}));
+            last = r.bottom;
+          }
+          const size = parseFloat(getComputedStyle(layer.children[2]).fontSize);
+          overlay.clear();
+          return size;
+        },data);
+        console.log("Long message, width and font px",width,font);
+        assert.ok(font>=width*9/16*.018);
+      }
+    }
     const mixed = process.env.GTA_FIXTURE + ".mixed";
     if (fs.existsSync(mixed)) {
       const data = JSON.parse(fs.readFileSync(mixed,"utf8"));

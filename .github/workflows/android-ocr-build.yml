@@ -139,6 +139,7 @@ jobs:
         run: |
           npm install --prefix "$RUNNER_TEMP/render" --ignore-scripts --no-audit --no-fund playwright-core@1.51.1
           export NODE_PATH="$RUNNER_TEMP/render/node_modules"
+          test -s "$RUNNER_TEMP/gta.json.long"
           GTA_FIXTURE="$RUNNER_TEMP/gta.json" node tests/native/gta_tv.cjs &
           auto=$!
           timeout 100 node tests/native/gta_live.cjs &
@@ -147,7 +148,7 @@ jobs:
           wait "$auto"
           wait "$live"
           (cd companion-tv && node --test tests/*.test.cjs && node tests/render-chat.cjs)
-      - name: Verify ARM64 APK and upgrade signature against build 28
+      - name: Verify ARM64 APK and upgrade signature against build 29
         if: github.ref == 'refs/heads/feature/v4.2.1-smart-bubbles' || github.ref == 'refs/heads/feature/gta-auto-phone'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -155,8 +156,8 @@ jobs:
           set -euo pipefail
           baseline="$RUNNER_TEMP/baseline"
           mkdir -p "$baseline"
-          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17717858004/zip" > "$baseline.zip"
-          echo "1738ecd16f46a979fae02577622b6866ce5a11f6643c4ffe4050dfdb8c5e6319  $baseline.zip" | sha256sum -c -
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17782148285/zip" > "$baseline.zip"
+          echo "eb3232e389d6459de3b51b09a29a7d1ed26bf787c0b9102c83517762a3f67625  $baseline.zip" | sha256sum -c -
           unzip -q "$baseline.zip" -d "$baseline"
           old=$(find "$baseline" -type f -name '*.apk' -print -quit)
           apk=frontend/android/app/build/outputs/apk/release/app-release.apk
@@ -167,7 +168,7 @@ jobs:
             "$tools/apksigner" verify --verbose "$file"
             "$tools/aapt" dump badging "$file" > "$file.badging"
           done
-          echo "85de462b2c95d1a77e1a615d4a6ff0f5280e5cef858289c49dbcf3bc8b801d42  $old" | sha256sum -c -
+          echo "52ce61fb4125012d1c24633fd47d0ae2f73bbc1e2074f364d69486475665c1af  $old" | sha256sum -c -
           java --class-path "$tools/lib/apksigner.jar" tests/native/VerifyUpgradeSigners.java "$old" "$apk"
           python3 - "$old" "$apk" <<'PYVERIFY'
           import hashlib, pathlib, re, sys, zipfile
@@ -176,8 +177,8 @@ jobs:
               return dict(re.findall(r"(\w+)='([^']*)'", line))
           old, new = sys.argv[1:]
           a, b = metadata(old), metadata(new)
-          assert (a["versionName"], a["versionCode"]) == ("4.3.0", "28"), a
-          assert (b["versionName"], b["versionCode"]) == ("4.3.0", "29"), b
+          assert (a["versionName"], a["versionCode"]) == ("4.3.0", "29"), a
+          assert (b["versionName"], b["versionCode"]) == ("4.3.0", "30"), b
           assert a["name"] == b["name"] == "com.emergent.psaltyazicevirmen.g218pl", "Package changed"
           with zipfile.ZipFile(new) as apk:
               assert {p.split("/")[1] for p in apk.namelist() if p.startswith("lib/") and p.endswith(".so")} == {"arm64-v8a"}

@@ -63,7 +63,7 @@ async function scenario(browser, mode, port) {
     await queue;
     if(error) throw error;
     const mutations = await page.evaluate(()=>{watch.disconnect();return changes});
-    console.log("29 WebSocket",mode,Date.now()-start,"ms",{snapshots,leases,mutations});
+    console.log("WebSocket",mode,Date.now()-start,"ms",{snapshots,leases,mutations});
     assert.equal(mutations,0);
     assert.equal(snapshots,1);
     assert.ok(leases>5);
@@ -75,7 +75,7 @@ async function scenario(browser, mode, port) {
     proc.stdin.write("clear\n");
     await page.waitForFunction(()=>!document.getElementById("subtitle").textContent && !document.getElementById("textOverlay").children.length,null,{timeout:3000});
     if(error) throw error;
-    console.log("29 WebSocket",mode,"replacement and removal passed");
+    console.log("WebSocket",mode,"replacement and removal passed");
   } finally {
     clearInterval(timer); clearInterval(ping);
     ws?.close();
