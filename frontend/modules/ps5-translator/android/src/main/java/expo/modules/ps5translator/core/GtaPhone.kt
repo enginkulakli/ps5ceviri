@@ -29,17 +29,144 @@ internal class GtaPhoneDetector {
   // Absolute reads leave the MediaCodec planes untouched. No bitmap or chroma conversion.
   fun detect(yPlane: ByteBuffer, width: Int, height: Int, rowStride: Int, pixelStride: Int,
              left: Int = 0, top: Int = 0): Hit? {
+    proposal = null
     reason = "FRAME_INVALID"
     if (width < W || height < H || width.toDouble()/height !in 1.65..1.90 ||
       rowStride <= 0 || pixelStride <= 0 || left < 0 || top < 0) return null
     val start = yPlane.position() + top * rowStride + left * pixelStride
     if (start.toLong() + (height-1L)*rowStride + (width-1L)*pixelStride >= yPlane.limit()) return null
-    for (y in 0 until H) {
-      val row = start + (2*y+1)*height/(2*H)*rowStride
-      for (x in 0 until W) {
-        pixels[y*W+x] = yPlane.get(row + (2*x+1)*width/(2*W)*pixelStride).toInt() and 255
+    fun sample(phaseX: Int, phaseY: Int) {
+      for (y in 0 until H) {
+        val row = start + (4*y+phaseY)*height/(4*H)*rowStride
+        for (x in 0 until W) {
+          pixels[y*W+x] = yPlane.get(row + (4*x+phaseX)*width/(4*W)*pixelStride).toInt() and 255
+        }
       }
     }
+    sample(2,2)
+    val first=classify()
+    if (first!=null && (first.score>=3 || first.content)) return first
+    val original=reason
+    // At rest, the same sub-pixel earpiece or rail can fall between sample
+    // points on every frame. Recheck the same image on offset grids only
+    // for a plausible panel. Do not spend extra OCR or wait for movement.
+    if (original=="AMBIGUOUS" || original=="NO_RAILS") return first
+    if (width==W && height==H) {
+      proposal=portrait()
+      return first
+    }
+    var outline: FrameRect? = null
+    for (phase in 0..2) {
+      sample(if(phase==1) 2 else 1, if(phase==2) 2 else 1)
+      val alternate=if (first==null) lightHandset() ?: backlitHandset() else classify()
+      if (alternate!=null && (alternate.score>=3 || alternate.content)) {
+        reason="PHONE_PHASE"
+        return alternate
+      }
+      if (outline==null) outline=portrait()
+    }
+    if (outline==null) {
+      sample(2,2)
+      outline=portrait()
+    }
+    proposal=outline
+    reason=original
+    return first
+  }
+
+  // A previously verified panel is still visible when both long side borders
+  // persist at the old position. Check fresh pixels, never elapsed time or
+  // zero motion. A flat background or a single unrelated edge cannot hold it.
+  fun supports(box: FrameRect): Boolean {
+    if (reason == "FRAME_INVALID" || reason == "AMBIGUOUS") return false
+    val l = (box.x*W).roundToInt()
+    val r = (box.right*W).roundToInt()-1
+    if (l<3 || r>=W-3 || r-l<20 || box.h<.31) return false
+    val radius = ((r-l)/7).coerceIn(4,8)
+    // Vote for a coherent border, allowing a small perspective tilt.
+    fun side(x: Int, dir: Int, polarity: Int): Int {
+      var best=0
+      for (offset in -radius..radius) {
+        val edge=x+offset
+        if (edge !in 4 until W-4) continue
+        var matches=0
+        for (i in 1..18) {
+          val y=((box.y+box.h*i/19)*H).toInt().coerceIn(0,H-1)
+          val p=y*W+edge
+          val a=pixels[p+dir*2]
+          val c=pixels[p+dir*3]
+          val b=if(polarity>0) minOf(pixels[p],pixels[p-dir],pixels[p-dir*2])
+            else maxOf(pixels[p],pixels[p-dir],pixels[p-dir*2])
+          if (abs(a-c)<=28 && polarity*(a-b)>=18 && polarity*(c-b)>=14) matches++
+        }
+        best=maxOf(best,matches)
+        if (best==18) break
+      }
+      return best
+    }
+    fun paired(sign: Int): Boolean {
+      val left=side(l,1,sign)
+      if (left<10) return false
+      val right=side(r,-1,sign)
+      return right>=10 && left+right>=24
+    }
+    return paired(1) || paired(-1)
+  }
+
+  // A missing speaker slot must not force a subtitle-only loop. Look for
+  // opposed, persistent edges at the same height. This lower-confidence
+  // proposal is used only to locate text for an independent OCR check.
+  var proposal: FrameRect? = null
+    private set
+
+  private fun portrait(): FrameRect? {
+    rising.fill(0)
+    falling.fill(0)
+    fun edge(p: Int, dir: Int): Boolean {
+      val inside=pixels[p+dir*2]
+      return inside>=96 && abs(inside-pixels[p+dir*3])<=24 &&
+        inside-minOf(pixels[p],pixels[p-dir])>=21
+    }
+    for (y in 4 until H-4 step 2) for (x in 4 until W-4) {
+      val p=y*W+x
+      if (edge(p,1)) rising[x]++
+      if (edge(p,-1)) falling[x]++
+    }
+    var best = 0
+    var panel: FrameRect? = null
+    for (l in 4 until W-30) {
+      if (rising[l]<21 || rising[l]<rising[l-1] || rising[l]<=rising[l+1]) continue
+      for (r in l+26..minOf(W-5,l+66)) {
+        if (falling[r]<21 || falling[r]<falling[r-1] || falling[r]<=falling[r+1]) continue
+        val w=r-l
+        var count=0
+        var top=0
+        var bottom=0
+        for (y in 4 until H-4 step 2) {
+          val row=y*W
+          // Stay near the two peaks while following the slight lean
+          // caused by movement. Reject scattered edges in the scenery.
+          fun nearby(x: Int,d: Int): Boolean {
+            for (dx in -2..2) if (x+dx in 4 until W-4 && edge(row+x+dx,d)) return true
+            return false
+          }
+          if (!nearby(l,1) || !nearby(r,-1)) continue
+          if (count==0) top=y
+          count++
+          bottom=y
+        }
+        val h=bottom-top+2
+        if (h !in 56..126 || w*100 !in 38*h..70*h || count*2 < h*.61) continue
+        val score=count*2+rising[l]+falling[r]
+        if (score<=best) continue
+        best=score
+        panel=FrameRect((l-2.0)/W,(top-3.0)/H,(w+4.0)/W,minOf(H-top+3.0,h+6.0)/H)
+      }
+    }
+    return panel
+  }
+
+  private fun classify(): Hit? {
     lightHandset()?.let {
       reason = "LIGHT_HANDSET"
       return it
@@ -363,6 +490,23 @@ internal class GtaPhoneGate {
   fun due(now: Long) = lastProbe < 0 || matches > 0 || detailCount > 0 ||
     (misses > 0 && now-lastProbe >= 30) || now-lastProbe >= 150
 
+  // Only sustain an already open phone. No amount of background
+  // stability can create a new session or prevent a genuine close.
+  fun observeFrame(hit: GtaPhoneDetector.Hit?, now: Long, detector: GtaPhoneDetector): Boolean {
+    val old = screen
+    val confirmed = detector.proposal?.let { old != null && old.overlap(it)>.8 && old.distance(it)<.06 }
+    if (old != null && (hit == null || (hit.score < 3 && !hit.content)) &&
+        (confirmed == true || detector.supports(old))) {
+      lastProbe = now
+      support = now
+      misses = 0
+      clearCandidate()
+      return true
+    }
+    observe(hit,now)
+    return false
+  }
+
   fun observe(hit: GtaPhoneDetector.Hit?, now: Long) {
     val old = screen
     val box = hit?.screen
@@ -406,6 +550,18 @@ internal class GtaPhoneGate {
       misses = 0
       clearCandidate()
     } else if (old != null && ++misses >= 3 && now-support >= 210) reset()
+  }
+
+  // The independent full-resolution path already verified portrait boundaries
+  // and actual text. Keep using the same close and mode-return logic.
+  fun adopt(chat: ScreenChat.Result, now: Long) {
+    require(chat.messages.isNotEmpty())
+    screen = chat.panel
+    support = now
+    lastGood = now
+    lastProbe = now
+    misses = 0
+    clearCandidate()
   }
 
   private fun clearCandidate() {

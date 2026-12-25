@@ -88,7 +88,10 @@ internal class SmartPhoneTracker(
     previousProbe = current
     val before = reference
     if (before == null || !current.compatible(before)) return PhoneScreen.Scan(current, emptyList())
-    if (blocks.any { it.missed > 0 } || (blocks.isEmpty() && now - lastFullAt >= 1500L)) {
+    // The opening animation can produce a perfectly still but empty first
+    // read. A sample with no recognised rows is not a usable reference.
+    if ((handset && blocks.isEmpty()) || blocks.any { it.missed > 0 } ||
+        (blocks.isEmpty() && now - lastFullAt >= 1500L)) {
       return PhoneScreen.Scan(current, emptyList())
     }
     val dirty = current.changes(before)

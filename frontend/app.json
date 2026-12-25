@@ -12,7 +12,7 @@
       "bundleIdentifier": "com.emergent.psaltyazicevirmen.g218pl"
     },
     "android": {
-      "versionCode": 30,
+      "versionCode": 31,
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/adaptive-icon.png",
         "backgroundColor": "#000000"

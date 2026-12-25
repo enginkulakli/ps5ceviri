@@ -17,7 +17,7 @@ done
 
 java -cp "$KOTLIN_COMPILER_DIR/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler \
   -no-stdlib -no-reflect -classpath "$NATIVE_TEST_CLASSPATH" -d "$build_dir/harness.jar" \
-  "$core"/*.kt tests/native/{Harness,PairingInterop,StabilityChecks,SmartOverlayChecks,V32SubtitleChecks,V32FullScreenChecks,V32DiscoveryChecks,V321LatencyComparison,V322PhoneChecks,V41SmartTranslationChecks,V415Checks,V420Checks,GtaPhoneChecks,Gta28Checks,Gta29Checks,Gta30Checks}.kt
+  "$core"/*.kt tests/native/{Harness,PairingInterop,StabilityChecks,SmartOverlayChecks,V32SubtitleChecks,V32FullScreenChecks,V32DiscoveryChecks,V321LatencyComparison,V322PhoneChecks,V41SmartTranslationChecks,V415Checks,V420Checks,GtaPhoneChecks,Gta28Checks,Gta29Checks,Gta30Checks,Gta31Checks}.kt
 printf 'QUIT\n' | java -cp "$build_dir/harness.jar:$NATIVE_TEST_CLASSPATH" HarnessKt
 java -cp "$build_dir/harness.jar:$NATIVE_TEST_CLASSPATH" V321LatencyComparisonKt
 java -cp "$build_dir/harness.jar:$NATIVE_TEST_CLASSPATH" V322PhoneChecksKt
@@ -26,6 +26,7 @@ java -cp "$build_dir/harness.jar:$NATIVE_TEST_CLASSPATH" GtaPhoneChecksKt
 java -cp "$build_dir/harness.jar:$NATIVE_TEST_CLASSPATH" Gta28ChecksKt
 java -cp "$build_dir/harness.jar:$NATIVE_TEST_CLASSPATH" Gta29ChecksKt
 java -cp "$build_dir/harness.jar:$NATIVE_TEST_CLASSPATH" Gta30ChecksKt
+java -cp "$build_dir/harness.jar:$NATIVE_TEST_CLASSPATH" Gta31ChecksKt
 if [[ -n "${TIZEN_INTEROP_TEST:-}" && -n "${GITHUB_ENV:-}" ]]; then
   cp "$build_dir/harness.jar" "$RUNNER_TEMP/live.jar"
   echo "LIVE_CP=$RUNNER_TEMP/live.jar:$NATIVE_TEST_CLASSPATH" >> "$GITHUB_ENV"

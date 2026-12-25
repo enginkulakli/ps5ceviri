@@ -20,7 +20,7 @@ import { makeStyles, useTheme } from "@/src/theme";
 export default function TranslateScreen() {
   const styles = useStyles();
   const { settings, ready, update } = useSettings();
-  const [version, setVersion] = useState("v4.3.0 (30)");
+  const [version, setVersion] = useState("v4.3.0 (31)");
   useEffect(() => {
     if (!hasNative("getInstalledVersionLabel")) return;
     let mounted = true;

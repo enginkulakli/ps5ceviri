@@ -127,7 +127,7 @@ internal class GtaSession {
   }
   fun diagnostic(): String {
     val copy = synchronized(this) { trace.toList() }
-    return "PS5 4.3.0 (30) "+snapshot()+"\nms,opening,event,a,b,c,d\n"+copy.joinToString("\n")
+    return "PS5 4.3.0 (31) "+snapshot()+"\nms,opening,event,a,b,c,d\n"+copy.joinToString("\n")
   }
   fun hit() { hits.incrementAndGet() }
   fun learnedHit() { learned.incrementAndGet() }

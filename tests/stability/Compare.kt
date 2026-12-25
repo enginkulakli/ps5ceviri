@@ -37,7 +37,7 @@ fun main(args:Array<String>) {
   val results=samples.map { detector.detect(it,256,144,256,1) }
   val positive=results.count { (it?.score ?: 0)>=3 }
   println("daylight positive $positive/24 build=${args[0]}")
-  if(args[0] in setOf("29","30")) check(positive==24)
+  if(args[0] in setOf("29","30","31")) check(positive==24)
   // Keep the original moving-boundary case and also isolate changes in
   // contrast from changes in the supplied position. In the fixed case the
   // expected screen is calculated from the fixture's speaker and bottom bar.
@@ -59,7 +59,7 @@ fun main(args:Array<String>) {
       }
     }
     println("same-text Android gate: fixed=$fixed 60s entries=$entries exits=$exits position_changes=$moves")
-    if(args[0] in setOf("29","30")) check(entries==1 && exits==0 && (!fixed || moves==0))
+    if(args[0] in setOf("29","30","31")) check(entries==1 && exits==0 && (!fixed || moves==0))
   }
   val tracker=SmartPhoneTracker(stableChat=true)
   val rows=List(5){ i -> DetectedText("Get the suitcase from number ${i+1}.",FrameRect(.09,.10+.15*i,.65,.09)) }
@@ -147,5 +147,5 @@ private fun checkFallback(version:String) {
     found++
   }
   println("Weak rim build=$version primary below threshold=$noHint/4 independent fallback=$found/4")
-  if(version in setOf("29","30")) check(noHint==4 && found==4)
+  if(version in setOf("29","30","31")) check(noHint==4 && found==4)
 }

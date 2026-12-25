@@ -18,6 +18,14 @@ internal object RemoteDialogue {
     return prompt.matches(label)
   }
 
+  // A controller legend is a reason to check the full frame, never a
+  // translation request or sufficient evidence to switch modes on its own.
+  fun phoneHint(text: String, box: FrameRect): Boolean {
+    if (!isPrompt(text,box)) return false
+    val name = symbols.replace(text.lowercase(),"")
+    return !name.startsWith("drink") && !name.startsWith("return")
+  }
+
   fun project(box: FrameRect, crop: FrameRect) = FrameRect(crop.x+box.x*crop.w,
     crop.y+box.y*crop.h,box.w*crop.w,box.h*crop.h)
 

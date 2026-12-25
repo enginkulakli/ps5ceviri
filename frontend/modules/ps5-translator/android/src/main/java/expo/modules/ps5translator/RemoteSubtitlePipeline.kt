@@ -98,6 +98,7 @@ internal class RemoteSubtitlePipeline(
   private val lowConfidence = LinkedHashSet<String>()
   private var fallbackPanel: FrameRect? = null
   private var lastHint: FrameRect? = null
+  private var checkHandset = false
   private var lastScreenChatPanel: FrameRect? = null
   private var fallbackSeen = 0L
 
@@ -277,7 +278,7 @@ internal class RemoteSubtitlePipeline(
         RemoteDialogue.interval(options.intervalMs,smartTracker.nextScanInterval(now),smartTracker.recentlyRead(now))
       else RemoteDialogue.interval(options.intervalMs,tracker.nextScanInterval(now),tracker.recentlyRead(now))
     }
-    return !ocrBusy && !gta.uncertain && (lastScanAt == 0L || now - lastScanAt >= interval)
+    return !ocrBusy && !gta.uncertain && (checkHandset || lastScanAt == 0L || now - lastScanAt >= interval)
   }
 
   fun process(image: Image) {
@@ -290,7 +291,8 @@ internal class RemoteSubtitlePipeline(
       val hit = gtaDetector.detect(y.buffer, bounds.width(), bounds.height(), y.rowStride,
         y.pixelStride, bounds.left, bounds.top)
       lastHint = hit?.takeIf { it.score >= 2 && it.continuity>=80 && (it.edges || it.frame) }?.screen
-      gta.observe(hit, now)
+        ?: gtaDetector.proposal
+      if (gta.observeFrame(hit,now,gtaDetector)) session.event("PHONE_EDGES")
       if (session.tracing) {
         val votes = if (hit == null) 0 else (if(hit.frame) 1 else 0) + (if(hit.edges) 2 else 0) +
           (if(hit.status) 4 else 0) + (if(hit.bubbles) 8 else 0)
@@ -334,11 +336,14 @@ internal class RemoteSubtitlePipeline(
     if (!ocrDue(now)) return
     val frameStarted = System.nanoTime()
     if (phoneMode) { processPhone(image, frameStarted); return }
-    val screen = fullScreen
-    val hint = lastHint
+    val rescue = checkHandset && !fullScreen
+    checkHandset = false
+    val screen = fullScreen || rescue
+    val hint = if (rescue) gtaDetector.proposal else lastHint
     val frame = if (screen) SubtitleRegion(0.0, 0.0, 1.0, 1.0).crop(image)
       else options.region.crop(image, options.exclusions)
-    lastScanAt = SystemClock.elapsedRealtime()
+    // A failed handset search cannot push back the normal caption scan.
+    if (!rescue) lastScanAt = SystemClock.elapsedRealtime()
     ocrBusy = true
     val request = scanEpoch
     ocrWorker.execute {
@@ -359,7 +364,8 @@ internal class RemoteSubtitlePipeline(
             if (task.isSuccessful) {
               TranslationMetrics.recordDuration("ocr", completedAt - ocrStarted)
               TranslationMetrics.record("ocrDelivery", completedAt)
-              onRecognition(task.result, frame, recognition, frameStarted, hint)
+              if (rescue) recoverHandset(task.result,frame,recognition,frameStarted,hint)
+              else onRecognition(task.result, frame, recognition, frameStarted, hint)
             } else update { it.copy(ocr = "OCR kareyi okuyamadı") }
           }
         }
@@ -445,7 +451,7 @@ internal class RemoteSubtitlePipeline(
         }
         val started = System.nanoTime()
         try {
-          val input = frame.enlargeForText()
+          val input = frame.enlargeForText(handset = handset != null)
           recognizer.process(InputImage.fromByteArray(input.nv21, input.width, input.height, 0, InputImage.IMAGE_FORMAT_NV21))
             .addOnCompleteListener(callbackExecutor) { task ->
               if (closed || request != scanEpoch || !task.isSuccessful) { finish(false); return@addOnCompleteListener }
@@ -459,6 +465,30 @@ internal class RemoteSubtitlePipeline(
       }
     }
     recognize(0)
+  }
+
+  // A corner prompt can survive when a bright or dark bezel defeats the
+  // small probe. In Subtitle mode verify a phone using the same independent
+  // full-resolution OCR and geometry as Full Screen. Never publish the HUD.
+  private fun recoverHandset(result: Text, frame: OcrFrame, recognition: OcrFrame, started: Long, hint: FrameRect?) {
+    val lines = mutableListOf<OcrLine>()
+    screenText(result,recognition.width,recognition.height,null,chat=lines)
+    val chat = ScreenChat.separate(frame,lines,hint,null)
+    session.event("PHONE_SEARCH",lines.size,chat?.messages?.size ?: 0)
+    if (chat == null) return
+    val now = SystemClock.elapsedRealtime()
+    gta.adopt(chat,now)
+    resetRecognition()
+    session.event("PHONE_IN",options.mode.ordinal,1)
+    tracePanel(chat.panel)
+    videoWidth = frame.width
+    videoHeight = frame.height
+    val ctx = smartCacheContext()
+    smartPhone.observe(null,chat.messages,now,cacheLookup={ smartCache.lookup(ctx,it) })
+    val sources = smartPhone.visible().map { it.source }
+    rememberDetections(sources,started)
+    update { it.copy(ocr = "Telefon modu · ${sources.size} blok",english = sources.joinToString(" · ").take(420),turkish = "") }
+    reconcile()
   }
 
   private fun onRecognition(result: Text, frame: OcrFrame, recognition: OcrFrame, frameStarted: Long, hint: FrameRect?) {
@@ -547,6 +577,9 @@ internal class RemoteSubtitlePipeline(
       update { it.copy(ocr = "Tam ekran · ${detected.size} blok", english = detected.joinToString(" · ") { block -> block.text }.take(420)) }
     } else {
       val reading = subtitleText(result, frame, now)
+      // Only a normal crop can arm a recovery scan. A failed search always
+      // returns to subtitle reading even if the same weak shape persists.
+      if (gtaDetector.proposal != null) checkHandset = true
       session.event("SUBTITLE_OCR",result.textBlocks.size,reading?.text?.length ?: 0,if(reading?.reliable==true) 1 else 0)
       if (smartMode) {
         val changed = smartTracker.observe(reading?.text.orEmpty(), now, reliable = reading?.reliable == true)
@@ -676,10 +709,11 @@ internal class RemoteSubtitlePipeline(
     val crop=options.region.let { FrameRect(it.x,it.y,it.width,it.height) }
     val lines = result.textBlocks.flatMap { it.lines }.mapNotNull { line ->
       val b = line.boundingBox ?: return@mapNotNull null
-      if (b.height() < maxOf(7,height/30) || (line.confidence>0 && line.confidence<minConfidence))
-        return@mapNotNull null
       val raw = FrameRect(b.left.toDouble()/width,b.top.toDouble()/height,
         b.width().toDouble()/width,b.height().toDouble()/height)
+      if (RemoteDialogue.phoneHint(line.text,RemoteDialogue.project(raw,crop))) checkHandset = true
+      if (b.height() < maxOf(7,height/30) || (line.confidence>0 && line.confidence<minConfidence))
+        return@mapNotNull null
       val read = readLine(line,raw,crop,width,height) ?: return@mapNotNull null
       val text = cleanOcr(read.text)
       val box = read.box
@@ -1198,6 +1232,7 @@ internal class RemoteSubtitlePipeline(
 
   private fun resetRecognition() {
     scanEpoch++
+    checkHandset = false
     fallbackPanel = null
     lastScreenChatPanel = null
     fallbackSeen = 0L

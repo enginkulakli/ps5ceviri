@@ -86,7 +86,29 @@ public final class GtaStoreCheck {
       for(int j=0;j<12;j++){observe.invoke(g,null,t);t+=33;}
       require(resolve.invoke(null,g,after)==after);
     }
-    System.out.println("30 installed resolver: 100 open/close cycles, both main modes, selection changed during chat");
+    Class<?> detectorType=Class.forName(PKG+"core.GtaPhoneDetector");
+    Object detector=detectorType.getConstructor().newInstance();
+    Method detect=detectorType.getMethod("detect",java.nio.ByteBuffer.class,int.class,int.class,
+        int.class,int.class,int.class,int.class);
+    Method observeFrame=gate.getMethod("observeFrame",hit,long.class,detectorType);
+    byte[] opening=new byte[512*288];
+    Arrays.fill(opening,(byte)142);
+    byte[] closed=opening.clone();
+    for(int y=58;y<=235;y++) Arrays.fill(opening,y*512+308,y*512+396,(byte)227);
+    byte[] still=opening.clone();
+    Arrays.fill(opening,48*512+344,48*512+360,(byte)52);
+    for(Object selected:new Object[]{sub,full}){
+      for(int i=0;i<60;i++){
+        byte[] sample=i<3?opening:i<53?still:closed;
+        Object detected=detect.invoke(detector,java.nio.ByteBuffer.wrap(sample),512,288,512,1,0,0);
+        observeFrame.invoke(g,detected,t,detector);
+        if(i>=2 && i<53) require(resolve.invoke(null,g,selected)==phone);
+        t+=100;
+      }
+      require(resolve.invoke(null,g,selected)==selected);
+    }
+    System.out.println("31 installed: still opening, stationary hold with missing slot, close and return in both modes");
+    System.out.println("31 installed resolver: 100 open/close cycles, both main modes, selection changed during chat");
   }
   public static void main(String[] args) throws Exception {
     File base=new File(args[0],"seed.sqlite"), extra=new File(args[0],"learned.sqlite");
@@ -98,7 +120,7 @@ public final class GtaStoreCheck {
         while((n=in.read(buf))!=-1) out.write(buf,0,n);
       }
     }
-    boolean baseline="29".equals(args[2]);
+    boolean baseline="30".equals(args[2]);
     try(ZipFile apk=new ZipFile(args[1])) {
       for (String name : new String[]{"gta28.bin","gta28.bits"}) {
         try(InputStream raw=apk.getInputStream(apk.getEntry("assets/"+name));
@@ -120,7 +142,7 @@ public final class GtaStoreCheck {
     bench(compare,cls.getMethod("find",String.class),args[2]);
     ((Closeable)compare).close();
     if (baseline) { System.exit(0); return; }
-    System.out.println("GTA 29 learned row reopened by installed 30");
+    System.out.println("GTA 30 learned row reopened by installed 31");
     checkReturnMode();
     session=stats.getConstructor().newInstance();
     Object store=ctor.newInstance(base,extra);
@@ -149,11 +171,11 @@ public final class GtaStoreCheck {
     require(live.getInt("hits")==2 && live.getInt("online")==1 && live.getInt("added")==1);
     require(live.getInt("baseHits")==1 && live.getInt("learnedHits")==1 && live.getInt("http")==1);
     String initial=(String)stats.getMethod("diagnostic").invoke(session);
-    require(initial.contains("4.3.0 (30)") && initial.contains(",HTTP_SEND,1,") && initial.contains(",ONLINE_OK,1,"));
+    require(initial.contains("4.3.0 (31)") && initial.contains(",HTTP_SEND,1,") && initial.contains(",ONLINE_OK,1,"));
     stats.getMethod("configure",Boolean.TYPE).invoke(session,false);
     stats.getMethod("configure",Boolean.TYPE).invoke(session,true);
     require(((String)stats.getMethod("diagnostic").invoke(session)).contains(",HTTP_SEND,1,"));
-    System.out.println("30 trace retained real HTTP_SEND and ONLINE_OK through stop/start");
+    System.out.println("31 trace retained real HTTP_SEND and ONLINE_OK through stop/start");
     for(int i=0;i<1610;i++)stats.getMethod("record",String.class,Integer.TYPE,Integer.TYPE,Integer.TYPE,Integer.TYPE)
         .invoke(session,"SQL_absent",i,0,0,0);
     stats.getMethod("configure",Boolean.TYPE).invoke(session,false);

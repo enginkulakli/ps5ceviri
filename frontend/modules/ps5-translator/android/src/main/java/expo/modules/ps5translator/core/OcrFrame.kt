@@ -2,8 +2,11 @@ package expo.modules.ps5translator.core
 
 internal data class OcrFrame(val nv21: ByteArray, val width: Int, val height: Int) {
   /** Scale only the luma used by OCR, leaving coordinates normalized to the original frame. */
-  fun enlargeForText(): OcrFrame {
-    val scale = minOf(1.5, 1920.0 / maxOf(width, height))
+  fun enlargeForText(handset: Boolean = false): OcrFrame {
+    // Tiny message glyphs need more pixels than the full-screen UI. Cap the
+    // output so a small phone crop stays cheaper than a second full-frame OCR.
+    val scale = if (handset) minOf(2.5, 1152.0 / maxOf(width,height))
+      else minOf(1.5, 1920.0 / maxOf(width, height))
     if (scale <= 1) return this
     val w = (width * scale).toInt() and -2
     val h = (height * scale).toInt() and -2
