@@ -77,6 +77,12 @@ public final class GtaStoreCheck {
     Object g=gate.getConstructor().newInstance();
     Method observe=gate.getMethod("observe",hit,long.class);
     Method resolve=Class.forName(PKG+"RemoteSubtitlePipelineKt").getMethod("resolveMode",gate,mode);
+    Object parser=Class.forName(PKG+"TranslationOptions").getField("Companion").get(null);
+    Method parse=parser.getClass().getMethod("parse",String.class);
+    Object manual=parse.invoke(parser,"{\"mode\":\"phone\"}");
+    require(manual.getClass().getMethod("getMode").invoke(manual)==phone);
+    require(resolve.invoke(null,g,phone)==phone);
+    System.out.println("32 installed: manual phone selection without any detector hit");
     long t=0;
     for(int i=0;i<100;i++){
       Object before=(i%2==0?sub:full), after=(i%2==0?full:sub);
@@ -107,8 +113,8 @@ public final class GtaStoreCheck {
       }
       require(resolve.invoke(null,g,selected)==selected);
     }
-    System.out.println("31 installed: still opening, stationary hold with missing slot, close and return in both modes");
-    System.out.println("31 installed resolver: 100 open/close cycles, both main modes, selection changed during chat");
+    System.out.println("32 installed: still opening, stationary hold with missing slot, close and return in both modes");
+    System.out.println("32 installed resolver: 100 open/close cycles, both main modes, selection changed during chat");
   }
   public static void main(String[] args) throws Exception {
     File base=new File(args[0],"seed.sqlite"), extra=new File(args[0],"learned.sqlite");
@@ -120,7 +126,7 @@ public final class GtaStoreCheck {
         while((n=in.read(buf))!=-1) out.write(buf,0,n);
       }
     }
-    boolean baseline="30".equals(args[2]);
+    boolean baseline="31".equals(args[2]);
     try(ZipFile apk=new ZipFile(args[1])) {
       for (String name : new String[]{"gta28.bin","gta28.bits"}) {
         try(InputStream raw=apk.getInputStream(apk.getEntry("assets/"+name));
@@ -142,7 +148,7 @@ public final class GtaStoreCheck {
     bench(compare,cls.getMethod("find",String.class),args[2]);
     ((Closeable)compare).close();
     if (baseline) { System.exit(0); return; }
-    System.out.println("GTA 30 learned row reopened by installed 31");
+    System.out.println("GTA 31 learned row reopened by installed 32");
     checkReturnMode();
     session=stats.getConstructor().newInstance();
     Object store=ctor.newInstance(base,extra);
@@ -171,11 +177,11 @@ public final class GtaStoreCheck {
     require(live.getInt("hits")==2 && live.getInt("online")==1 && live.getInt("added")==1);
     require(live.getInt("baseHits")==1 && live.getInt("learnedHits")==1 && live.getInt("http")==1);
     String initial=(String)stats.getMethod("diagnostic").invoke(session);
-    require(initial.contains("4.3.0 (31)") && initial.contains(",HTTP_SEND,1,") && initial.contains(",ONLINE_OK,1,"));
+    require(initial.contains("4.3.0 (32)") && initial.contains(",HTTP_SEND,1,") && initial.contains(",ONLINE_OK,1,"));
     stats.getMethod("configure",Boolean.TYPE).invoke(session,false);
     stats.getMethod("configure",Boolean.TYPE).invoke(session,true);
     require(((String)stats.getMethod("diagnostic").invoke(session)).contains(",HTTP_SEND,1,"));
-    System.out.println("31 trace retained real HTTP_SEND and ONLINE_OK through stop/start");
+    System.out.println("32 trace retained real HTTP_SEND and ONLINE_OK through stop/start");
     for(int i=0;i<1610;i++)stats.getMethod("record",String.class,Integer.TYPE,Integer.TYPE,Integer.TYPE,Integer.TYPE)
         .invoke(session,"SQL_absent",i,0,0,0);
     stats.getMethod("configure",Boolean.TYPE).invoke(session,false);

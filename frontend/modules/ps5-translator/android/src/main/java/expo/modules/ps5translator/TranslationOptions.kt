@@ -41,6 +41,7 @@ internal data class TranslationOptions(
       return TranslationOptions(
         when (doc.optString("mode")) {
           "fullscreen" -> TranslationMode.FULLSCREEN
+          "phone" -> TranslationMode.PHONE
           else -> TranslationMode.SUBTITLE
         },
         EngineId.entries.find { it.key == doc.optString("engine") } ?: EngineId.OFFLINE,

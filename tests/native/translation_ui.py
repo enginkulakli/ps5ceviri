@@ -26,15 +26,15 @@ def translate():
     tap(find(tree, "tab-translate", "Çeviri"))
     for _ in range(8):
         tree = nodes()
-        if locate(tree, "v4.3.0 (31)") is not None:
+        if locate(tree, "v4.3.0 (32)") is not None:
             break
         time.sleep(1)
-    find(tree, "v4.3.0 (31)")
+    find(tree, "v4.3.0 (32)")
     for label in ("Hazır GTA", "Öğrenilen", "RAM", "API isteği", "Online", "Yeni kayıt"):
         find(tree, label)
     find(tree, "translation-mode-subtitle", "Altyazı")
     find(tree, "translation-mode-fullscreen", "Tam Ekran")
-    assert locate(tree, "translation-mode-phone") is None and locate(tree, "Telefon Çeviri") is None
+    find(tree, "translation-mode-phone", "Telefon")
     assert not any("undefined/api" in n.get("text", "") or "Geçmiş yüklenemedi" in n.get("text", "") for n in tree)
     return tree
 
@@ -63,12 +63,17 @@ def run():
         find(nodes(), "Tam kare düzenli olarak taranır.")
         print("24: selected full screen before in-place upgrade")
         return
-    assert code == 31
+    assert code == 32
     tree = translate()
     mode(tree, "Tam ekran taranır.")
     find(tree, "Watch your back!")
     find(tree, "Arkayı kolla!")
-    shot("translate-31")
+    shot("translate-32")
+    tap(find(tree, "translation-mode-phone", "Telefon"))
+    mode(nodes(), "Telefon mesajları doğrudan taranır.")
+    tree = translate()
+    mode(tree, "Telefon mesajları doğrudan taranır.")
+    shot("translate-phone-32")
     tap(find(tree, "translation-mode-subtitle", "Altyazı"))
     mode(nodes(), "Seçili altyazı alanı taranır.")
     tree = translate()
@@ -81,7 +86,7 @@ def run():
     mode(tree, "Tam ekran taranır.")
     find(tree, "history-empty", "Henüz çeviri yok. Oyun içi metin bekleniyor.")
     assert locate(tree, "Arkayı kolla!") is None
-    shot("translate-empty-31")
+    shot("translate-empty-32")
     tree = settings()
     for _ in range(10):
         button = locate(tree, "Çeviri arşivini aç")
@@ -101,8 +106,8 @@ def run():
         raise AssertionError("GTA archive count not loaded")
     for label in ("Hazır GTA arşivi", "Sonradan eklenen", "Toplam GTA kaydı", "personal-archive-count"):
         find(tree,label)
-    shot("translate-archive-31")
-    print("31: installed UI verified build label, both modes, migrated selection, persistence, history load and delete")
+    shot("translate-archive-32")
+    print("32: installed UI verified build label, all three modes, migrated selection, persistence, history load and delete")
 
 
 try:

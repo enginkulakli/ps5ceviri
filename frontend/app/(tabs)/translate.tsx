@@ -20,7 +20,7 @@ import { makeStyles, useTheme } from "@/src/theme";
 export default function TranslateScreen() {
   const styles = useStyles();
   const { settings, ready, update } = useSettings();
-  const [version, setVersion] = useState("v4.3.0 (31)");
+  const [version, setVersion] = useState("v4.3.0 (32)");
   useEffect(() => {
     if (!hasNative("getInstalledVersionLabel")) return;
     let mounted = true;
@@ -93,11 +93,14 @@ export default function TranslateScreen() {
       <Card>
         {ready ? <View style={[styles.btnRow, { flexWrap: "wrap" }]}>
           <Chip testID="translation-mode-subtitle" label="Altyazı" selected={settings.mode === "subtitle"} onPress={() => update({ mode: "subtitle" })} />
+          <Chip testID="translation-mode-phone" label="Telefon" selected={settings.mode === "phone"} onPress={() => update({ mode: "phone" })} />
           <Chip testID="translation-mode-fullscreen" label="Tam Ekran" selected={settings.mode === "fullscreen"} onPress={() => update({ mode: "fullscreen" })} />
         </View> : <ActivityIndicator color={colors.brandPrimary} />}
         <Text style={styles.meta} testID="translation-mode-detail">
-          {settings.mode === "fullscreen" ? "Tam ekran taranır." : "Seçili altyazı alanı taranır."}
-          {" GTA telefonu her iki modda da otomatik algılanır."}
+          {settings.mode === "phone"
+            ? "Telefon mesajları doğrudan taranır. İşiniz bitince Altyazı veya Tam Ekran’ı seçin."
+            : (settings.mode === "fullscreen" ? "Tam ekran taranır." : "Seçili altyazı alanı taranır.") +
+              " GTA telefonu otomatik algılanır."}
         </Text>
       </Card>
 

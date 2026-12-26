@@ -64,6 +64,20 @@ internal object RemoteDialogue {
       lines.any { it.text.count(Char::isLetter)>=2 && (' ' in it.text || it.text.lastOrNull() in listOf('.','!','?')) }
   }
 
+  // ML Kit reports 0 when line confidence is unavailable. A short, centred
+  // spoken line can be the entire cue. It may never appear on a second scan.
+  fun firstRead(line: Line, height: Int): Boolean {
+    val r = line.box
+    val confidence = line.confidence
+    if (r.cx !in .31.. .69 || r.h*height < 7.0 || r.h>.40) return false
+    if (confidence>0f && confidence<.30f) return false
+    return line.text.count(Char::isLetter)>=2 && line.text.any(Char::isLowerCase) ||
+      (line.text.count(Char::isLetter)>=2 && r.cx in .42.. .58)
+  }
+
+  fun accept(lines: List<Line>, height: Int) = reliable(lines,height) ||
+    (lines.isNotEmpty() && lines.all { firstRead(it,height) })
+
   // Remote Play only. Preserve explicitly slower sampling and the 50 ms
   // confirmation path. A faster scan never authorises another translation.
   fun interval(configured: Long, requested: Long, recent: Boolean): Long =

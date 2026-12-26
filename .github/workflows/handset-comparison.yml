@@ -9,6 +9,9 @@ on:
       - 'tests/native/Gta29Checks.kt'
       - 'tests/native/Gta30Checks.kt'
       - 'tests/native/Gta31Checks.kt'
+      - 'tests/native/Gta32Checks.kt'
+      - '**/core/ManualPhone.kt'
+      - '**/core/CaptionDelivery.kt'
       - '**/core/RemoteDialogue.kt'
       - 'tests/native/gta_live.cjs'
       - '**/core/GtaPhone.kt'
@@ -40,35 +43,36 @@ jobs:
           ref: ff1d297c15422d09211ee9bcdaf8654e07eac180
           path: companion-tv
           persist-credentials: false
-      - name: Run the same inputs against 30 and the candidate in alternating order
+      - name: Run the same inputs against 31 and the candidate in alternating order
         run: |
           set -euo pipefail
           core=frontend/modules/ps5-translator/android/src/main/java/expo/modules/ps5translator/core
-          base="$RUNNER_TEMP/v30"
+          base="$RUNNER_TEMP/v31"
           mkdir -p "$base"
-          git archive fcad921c3393c7f467d012f1d0d0658ae01c5f87 "$core" | tar -x -C "$base"
+          git archive 692c3a9d682dcc310059ddedb94d327fff3fc7c5 "$core" | tar -x -C "$base"
           lib="$(dirname "$(readlink -f "$(which gradle)")")/../lib"
           for dep in org/java-websocket/Java-WebSocket/1.6.0/Java-WebSocket-1.6.0 org/whispersystems/curve25519-java/0.5.0/curve25519-java-0.5.0; do
             curl -fsSL --retry 3 "https://repo.maven.apache.org/maven2/$dep.jar" -o "$RUNNER_TEMP/${dep##*/}.jar"
           done
           cp="$(find "$lib" "$RUNNER_TEMP" -maxdepth 1 -type f \( -name 'kotlin-stdlib-*.jar' -o -name 'slf4j-api-*.jar' -o -name 'curve25519*.jar' -o -name 'Java-WebSocket*.jar' \) | paste -sd: -)"
-          for version in 30 31; do
+          for version in 31 32; do
             dir="$core"
-            if [[ "$version" == 30 ]]; then dir="$base/$core"; fi
+            if [[ "$version" == 31 ]]; then dir="$base/$core"; fi
             tests=(tests/stability/Compare.kt)
-            if [[ "$version" == 31 ]]; then tests+=(tests/native/Gta29Checks.kt tests/native/Gta30Checks.kt tests/native/Gta31Checks.kt); fi
+            if [[ "$version" == 32 ]]; then tests+=(tests/native/Gta29Checks.kt tests/native/Gta30Checks.kt tests/native/Gta31Checks.kt tests/native/Gta32Checks.kt); fi
             java -cp "$lib/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler \
               -no-stdlib -no-reflect -classpath "$cp" -d "$RUNNER_TEMP/$version.jar" \
               "$dir"/*.kt "${tests[@]}"
           done
-          for version in 30 31 31 30; do
+          for version in 31 32 32 31; do
             java -cp "$RUNNER_TEMP/$version.jar:$cp" CompareKt "$version"
           done
-          echo "LIVE_CP=$RUNNER_TEMP/31.jar:$cp" >> "$GITHUB_ENV"
+          echo "LIVE_CP=$RUNNER_TEMP/32.jar:$cp" >> "$GITHUB_ENV"
       - name: Check real-time display stability independently of the APK build
         run: |
           java -cp "$LIVE_CP" Gta29ChecksKt
           java -cp "$LIVE_CP" Gta30ChecksKt
           java -cp "$LIVE_CP" Gta31ChecksKt
+          java -cp "$LIVE_CP" Gta32ChecksKt
           npm install --prefix "$RUNNER_TEMP/render" --ignore-scripts --no-audit --no-fund playwright-core@1.51.1
           NODE_PATH="$RUNNER_TEMP/render/node_modules" timeout 100 node tests/native/gta_live.cjs

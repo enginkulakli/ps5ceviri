@@ -148,7 +148,7 @@ jobs:
           wait "$auto"
           wait "$live"
           (cd companion-tv && node --test tests/*.test.cjs && node tests/render-chat.cjs)
-      - name: Verify ARM64 APK and upgrade signature against build 30
+      - name: Verify ARM64 APK and upgrade signature against build 31
         if: github.ref == 'refs/heads/feature/v4.2.1-smart-bubbles' || github.ref == 'refs/heads/feature/gta-auto-phone'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -156,8 +156,8 @@ jobs:
           set -euo pipefail
           baseline="$RUNNER_TEMP/baseline"
           mkdir -p "$baseline"
-          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17807982627/zip" > "$baseline.zip"
-          echo "343d071d3ff04153560fcf5220b93199a262fe018844b3991fa1e21d57eaed08  $baseline.zip" | sha256sum -c -
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17842366150/zip" > "$baseline.zip"
+          echo "3edfb7533299718693846f284527bc2bdf13c83561320fa91e83e684cfd30ad2  $baseline.zip" | sha256sum -c -
           unzip -q "$baseline.zip" -d "$baseline"
           old=$(find "$baseline" -type f -name '*.apk' -print -quit)
           apk=frontend/android/app/build/outputs/apk/release/app-release.apk
@@ -177,8 +177,8 @@ jobs:
               return dict(re.findall(r"(\w+)='([^']*)'", line))
           old, new = sys.argv[1:]
           a, b = metadata(old), metadata(new)
-          assert (a["versionName"], a["versionCode"]) == ("4.3.0", "30"), a
-          assert (b["versionName"], b["versionCode"]) == ("4.3.0", "31"), b
+          assert (a["versionName"], a["versionCode"]) == ("4.3.0", "31"), a
+          assert (b["versionName"], b["versionCode"]) == ("4.3.0", "32"), b
           assert a["name"] == b["name"] == "com.emergent.psaltyazicevirmen.g218pl", "Package changed"
           with zipfile.ZipFile(new) as apk:
               assert {p.split("/")[1] for p in apk.namelist() if p.startswith("lib/") and p.endswith(".so")} == {"arm64-v8a"}
