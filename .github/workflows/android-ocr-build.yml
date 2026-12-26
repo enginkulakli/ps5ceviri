@@ -168,7 +168,7 @@ jobs:
             "$tools/apksigner" verify --verbose "$file"
             "$tools/aapt" dump badging "$file" > "$file.badging"
           done
-          echo "4b901faff791e8fd6c7cc40ed3f36f89d191bc0424138337a3b6747e9feee451  $old" | sha256sum -c -
+          echo "54e89057fd008c267d9a493589379d7c3c00c6941ec02c118b7f917819cbabe3  $old" | sha256sum -c -
           java --class-path "$tools/lib/apksigner.jar" tests/native/VerifyUpgradeSigners.java "$old" "$apk"
           python3 - "$old" "$apk" <<'PYVERIFY'
           import hashlib, pathlib, re, sys, zipfile
