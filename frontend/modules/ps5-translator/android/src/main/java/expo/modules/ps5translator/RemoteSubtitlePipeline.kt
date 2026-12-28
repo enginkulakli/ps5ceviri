@@ -16,6 +16,7 @@ import expo.modules.ps5translator.core.GtaPhoneDetector
 import expo.modules.ps5translator.core.GtaPhoneGate
 import expo.modules.ps5translator.core.RemoteDialogue
 import expo.modules.ps5translator.core.ManualPhone
+import expo.modules.ps5translator.core.PhoneReadingLock
 import expo.modules.ps5translator.core.CaptionDelivery
 import expo.modules.ps5translator.core.ScreenChat
 import expo.modules.ps5translator.core.VehiclePlate
@@ -137,6 +138,7 @@ internal class RemoteSubtitlePipeline(
   private val gtaDetector = GtaPhoneDetector()
   private val gta = GtaPhoneGate()
   private val manual = ManualPhone()
+  private val reading = PhoneReadingLock()
   private val delivery = CaptionDelivery()
   private val phone = PhoneScreen()
   private val smartPhone = SmartPhoneTracker(stableChat = true)
@@ -361,6 +363,11 @@ internal class RemoteSubtitlePipeline(
       else options.region.crop(image, options.exclusions)
     // A failed handset search cannot push back the normal caption scan.
     if (!rescue) lastScanAt = SystemClock.elapsedRealtime()
+    if (manualMode && zoom == null && gta.screen != null && smartPhone.visible().isNotEmpty() &&
+        reading.unchanged(frame,now)) {
+      manual.clear()
+      return
+    }
     ocrBusy = true
     val request = scanEpoch
     ocrWorker.execute {
@@ -509,6 +516,7 @@ internal class RemoteSubtitlePipeline(
     }
     manual.clear()
     val now = SystemClock.elapsedRealtime()
+    reading.remember(frame,chat.panel.takeIf { zoom==null },now)
     if (prior == null) session.event("PHONE_IN",options.mode.ordinal,2)
     if (prior == null || prior.distance(chat.panel)>.009 || kotlin.math.abs(prior.w-chat.panel.w)>.015 ||
         kotlin.math.abs(prior.h-chat.panel.h)>.018) {
@@ -934,7 +942,9 @@ internal class RemoteSubtitlePipeline(
     smartPhone.applyCachedTranslations { smartCache.lookup(ctx, it) }
     val visible = smartPhone.visible()
     requestTranslationsSmart(smartPhone.translationRequests(), now)
-    val inputs = visible.mapNotNull { item ->
+    val inputs = gta.screen?.let { panel ->
+      reading.place(panel,visible.map { OverlayBox(it.id+1000000L,it.translated.orEmpty(),it.rect,0,it.bubble) },now)
+    } ?: visible.mapNotNull { item ->
       item.translated?.let { OverlayBox(item.id + 1000000L, it, gta.sideAnchor(item.rect), 0, item.bubble) }
     }
     val changed = inputs != lastLayoutInputs || (inputs.isEmpty() && previousOverlay.isNotEmpty())
@@ -983,13 +993,13 @@ internal class RemoteSubtitlePipeline(
       tr?.let { OverlayBox(item.first,it,item.second,0) }
     }
     val pure=normal.isEmpty()
-    val rows=visible.mapNotNull { item ->
-      val text=item.translated ?: return@mapNotNull null
-      val rect=if (pure) ScreenChat.anchor(panel,item.rect) else item.rect
-      OverlayBox(item.id+1000000L,text,rect,0,if (pure) item.bubble else null)
+    val rows=if (pure) reading.place(panel,visible.map {
+      OverlayBox(it.id+1000000L,it.translated.orEmpty(),it.rect,0,it.bubble)
+    },now) else visible.mapNotNull { item ->
+      item.translated?.let { OverlayBox(item.id+1000000L,it,item.rect,0) }
     }
     val inputs=(rows+normal).sortedBy { it.id }
-    val changed=inputs!=lastLayoutInputs || lastScreenChatPanel!=panel ||
+    val changed=inputs!=lastLayoutInputs || (!pure && lastScreenChatPanel!=panel) ||
       (inputs.isEmpty() && previousOverlay.isNotEmpty())
     if (changed) {
       lastLayoutInputs=inputs
@@ -1303,6 +1313,7 @@ internal class RemoteSubtitlePipeline(
     checkHandset = false
     manual.clear()
     delivery.clear()
+    reading.clear()
     fallbackPanel = null
     lastScreenChatPanel = null
     fallbackSeen = 0L

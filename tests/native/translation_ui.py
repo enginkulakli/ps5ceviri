@@ -26,10 +26,10 @@ def translate():
     tap(find(tree, "tab-translate", "Çeviri"))
     for _ in range(8):
         tree = nodes()
-        if locate(tree, "v4.3.0 (32)") is not None:
+        if locate(tree, "v4.3.0 (33)") is not None:
             break
         time.sleep(1)
-    find(tree, "v4.3.0 (32)")
+    find(tree, "v4.3.0 (33)")
     for label in ("Hazır GTA", "Öğrenilen", "RAM", "API isteği", "Online", "Yeni kayıt"):
         find(tree, label)
     find(tree, "translation-mode-subtitle", "Altyazı")
@@ -63,17 +63,17 @@ def run():
         find(nodes(), "Tam kare düzenli olarak taranır.")
         print("24: selected full screen before in-place upgrade")
         return
-    assert code == 32
+    assert code == 33
     tree = translate()
     mode(tree, "Tam ekran taranır.")
     find(tree, "Watch your back!")
     find(tree, "Arkayı kolla!")
-    shot("translate-32")
+    shot("translate-33")
     tap(find(tree, "translation-mode-phone", "Telefon"))
     mode(nodes(), "Telefon mesajları doğrudan taranır.")
     tree = translate()
     mode(tree, "Telefon mesajları doğrudan taranır.")
-    shot("translate-phone-32")
+    shot("translate-phone-33")
     tap(find(tree, "translation-mode-subtitle", "Altyazı"))
     mode(nodes(), "Seçili altyazı alanı taranır.")
     tree = translate()
@@ -86,7 +86,7 @@ def run():
     mode(tree, "Tam ekran taranır.")
     find(tree, "history-empty", "Henüz çeviri yok. Oyun içi metin bekleniyor.")
     assert locate(tree, "Arkayı kolla!") is None
-    shot("translate-empty-32")
+    shot("translate-empty-33")
     tree = settings()
     for _ in range(10):
         button = locate(tree, "Çeviri arşivini aç")
@@ -106,8 +106,8 @@ def run():
         raise AssertionError("GTA archive count not loaded")
     for label in ("Hazır GTA arşivi", "Sonradan eklenen", "Toplam GTA kaydı", "personal-archive-count"):
         find(tree,label)
-    shot("translate-archive-32")
-    print("32: installed UI verified build label, all three modes, migrated selection, persistence, history load and delete")
+    shot("translate-archive-33")
+    print("33: installed UI verified build label, all three modes, migrated selection, persistence, history load and delete")
 
 
 try:
