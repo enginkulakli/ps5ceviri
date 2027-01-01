@@ -167,7 +167,27 @@ private fun overhead() {
   }
 }
 
+private fun smallText() {
+  val f=OcrFrame(ByteArray(512*288) { 216.toByte() },512,288)
+  val box=FrameRect(331.0/512,86.0/288,61.0/512,4.5/288)
+  for(y in 86..89) for(x in 331..391) {
+    f.nv21[y*512+x]=(if(x%10==0) 195 else 216-(x+y)%8).toByte()
+  }
+  val live=LiveReading()
+  val row=DetectedText("No problem, see you there",box)
+  check(live.phone(f,null,listOf(row))==listOf(row))
+  repeat(300) {
+    f.nv21[87*512+344]=(212+it%3).toByte()
+    val input=if(it%2==0) listOf(row.copy(text=row.text.take(12))) else emptyList()
+    check(live.phone(f,null,input)==listOf(row))
+  }
+  f.nv21.fill(216.toByte())
+  check(!live.visible(f) && live.phone(f,null,emptyList()).isEmpty())
+  println("34 low contrast: 4px, 300 incomplete or empty reads, no changes and close OK")
+}
+
 fun main() {
+  smallText()
   overhead()
   captions()
   messages(true)

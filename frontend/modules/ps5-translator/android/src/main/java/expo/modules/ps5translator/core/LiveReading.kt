@@ -148,23 +148,27 @@ internal class LiveReading {
   // Store sparse luminance samples only inside the OCR box. Compare to the
   // original, never a rolling average. Flat surfaces cannot prove visibility.
   private class Ink(val width: Int,val height: Int,val x: Int,val y: Int,val w: Int,
-                    val h: Int,val step: Int,val samples: ByteArray) {
+                    val h: Int,val step: Int,val samples: ByteArray,val tolerance: Int,val edgeFloor: Int) {
     fun matches(f: OcrFrame): Boolean {
       if (f.width!=width || f.height!=height) return false
       var i=0
       var different=0
       val limit=maxOf(2,samples.size/80)
+      var edges=0
       for (j in y until y+h step step) {
         var local=0
+        var prev=-1
         for(k in x until x+w step step) {
           val v=f.nv21[j*width+k].toInt() and 255
-          if (abs(v-(samples[i++].toInt() and 255))>32) {
+          if (prev>=0 && abs(v-prev)>4) edges++
+          prev=v
+          if (abs(v-(samples[i++].toInt() and 255))>tolerance) {
             if (++different>limit || ++local>=5) return false
           }
           if ((k-x)%(step*12)==step*11) local=0
         }
       }
-      return true
+      return edges>=edgeFloor
     }
 
     companion object {
@@ -173,23 +177,36 @@ internal class LiveReading {
         val y=(r.y*f.height).toInt().coerceIn(0,f.height)
         val w=(r.w*f.width).toInt().coerceAtMost(f.width-x)
         val h=(r.h*f.height).toInt().coerceAtMost(f.height-y)
-        if (w<8 || h<5) return null
+        if (w<8 || h<3) return null
         var step=1
         while (w*h>maxSamples*step*step) step++
         val data=ByteArray(((w+step-1)/step)*((h+step-1)/step))
         var i=0
         var edges=0
+        var bold=0
+        var low=255
+        var high=0
         for (j in y until y+h step step) {
           var prev=-1
           for(k in x until x+w step step) {
             val v=f.nv21[j*f.width+k]
             data[i++]=v
             val n=v.toInt() and 255
-            if (prev>=0 && abs(n-prev)>48) edges++
+            low=minOf(low,n)
+            high=maxOf(high,n)
+            if (prev>=0) {
+              val delta=abs(n-prev)
+              if (delta>4) edges++
+              if (delta>48) bold++
+            }
             prev=n
           }
         }
-        return if (edges>=maxOf(12,data.size/90)) Ink(f.width,f.height,x,y,w,h,step,data) else null
+        // Small strokes in the recorded phone crops can be four pixels tall.
+        // Accept faint structure only with a correspondingly tight comparison.
+        if (high-low<18 || edges<maxOf(12,data.size/90)) return null
+        val tolerance=if (bold>=maxOf(12,data.size/90)) 32 else ((high-low)/4).coerceIn(5,14)
+        return Ink(f.width,f.height,x,y,w,h,step,data,tolerance,maxOf(5,edges/3))
       }
     }
   }
