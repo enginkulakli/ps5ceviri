@@ -564,6 +564,15 @@ internal class GtaPhoneGate {
     clearCandidate()
   }
 
+  fun retainReading(now: Long) {
+    if (screen == null) return
+    lastProbe = now
+    support = now
+    lastGood = now
+    misses = 0
+    clearCandidate()
+  }
+
   private fun clearCandidate() {
     candidate = null
     matches = 0

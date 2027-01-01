@@ -15,6 +15,8 @@ import expo.modules.ps5translator.core.FrameRect
 import expo.modules.ps5translator.core.GtaPhoneDetector
 import expo.modules.ps5translator.core.GtaPhoneGate
 import expo.modules.ps5translator.core.RemoteDialogue
+import expo.modules.ps5translator.core.LiveReading
+import expo.modules.ps5translator.core.union
 import expo.modules.ps5translator.core.ManualPhone
 import expo.modules.ps5translator.core.PhoneReadingLock
 import expo.modules.ps5translator.core.CaptionDelivery
@@ -102,7 +104,6 @@ internal class RemoteSubtitlePipeline(
   private var fallbackPanel: FrameRect? = null
   private var lastHint: FrameRect? = null
   private var checkHandset = false
-  private var lastScreenChatPanel: FrameRect? = null
   private var fallbackSeen = 0L
 
   private fun checkLearning(text: String, confidence: Float) {
@@ -139,6 +140,18 @@ internal class RemoteSubtitlePipeline(
   private val gta = GtaPhoneGate()
   private val manual = ManualPhone()
   private val reading = PhoneReadingLock()
+  private val chatRead = LiveReading()
+  private val captionRead = LiveReading()
+  private val screenRead = LiveReading()
+  private var nextSearch = 0L
+  private var cropEvidence = false
+
+  private fun stableRows(frame: OcrFrame, panel: FrameRect?, raw: List<DetectedText>): List<DetectedText> {
+    cropEvidence = panel == null
+    val fixed = chatRead.phone(frame, panel, raw)
+    if (fixed != raw) session.event("ROW_HOLD",raw.size,fixed.size)
+    return fixed
+  }
   private val delivery = CaptionDelivery()
   private val phone = PhoneScreen()
   private val smartPhone = SmartPhoneTracker(stableChat = true)
@@ -299,7 +312,16 @@ internal class RemoteSubtitlePipeline(
         y.pixelStride, bounds.left, bounds.top)
       lastHint = hit?.takeIf { it.score >= 2 && it.continuity>=80 && (it.edges || it.frame) }?.screen
         ?: gtaDetector.proposal
-      if (gta.observeFrame(hit,now,gtaDetector)) session.event("PHONE_EDGES")
+      // Borderless phones can lose both rails at rest. Require real strokes
+      // of a previously read message before suppressing a close vote.
+      val readingVisible = if (prior!=null && gta.uncertain && (hit==null || hit.score<3)) {
+        val p=if (cropEvidence) prior else FrameRect(0.0,0.0,1.0,1.0)
+        chatRead.visible(SubtitleRegion(p.x,p.y,p.w,p.h).crop(image))
+      } else false
+      if (readingVisible) {
+        gta.retainReading(now)
+        session.event("PHONE_INK")
+      } else if (gta.observeFrame(hit,now,gtaDetector)) session.event("PHONE_EDGES")
       if (session.tracing) {
         val votes = if (hit == null) 0 else (if(hit.frame) 1 else 0) + (if(hit.edges) 2 else 0) +
           (if(hit.status) 4 else 0) + (if(hit.bubbles) 8 else 0)
@@ -314,7 +336,6 @@ internal class RemoteSubtitlePipeline(
           // old full-frame OCR, but never cancel the same message in flight.
           scanEpoch++
           fallbackPanel = null
-          lastScreenChatPanel = null
           nextPhoneAudit = 0L
           lastScanAt = 0L
           overlay.clear()
@@ -450,7 +471,8 @@ internal class RemoteSubtitlePipeline(
         val ctx = smartCacheContext()
         if (reader != null) results += reader.messages(chatLines)
         session.event("CHAT_OCR",chatLines.size,results.size,if(scan.full) 1 else 0)
-        smartPhone.observe(scan, results, SystemClock.elapsedRealtime(), cacheLookup = { smartCache.lookup(ctx, it) })
+        val messages = if (handset!=null && scan.full) stableRows(captures.single().second,null,results) else results
+        smartPhone.observe(scan, messages, SystemClock.elapsedRealtime(), cacheLookup = { smartCache.lookup(ctx, it) })
         val ready = smartPhone.visible()
         val sources = ready.map { it.source }
         if (sources != lastChatSources) {
@@ -507,6 +529,11 @@ internal class RemoteSubtitlePipeline(
     }
     session.event("MANUAL_OCR",lines.size,chat?.messages?.size ?: 0,if (zoom!=null) 1 else 0)
     if (chat == null) {
+      if (prior!=null && chatRead.visible(frame)) {
+        session.event("MANUAL_HOLD")
+        manual.clear()
+        return
+      }
       if (manual.miss(hint ?: prior, zoom!=null) && prior != null) {
         session.event("PHONE_OUT",options.mode.ordinal)
         resetStream()
@@ -526,7 +553,8 @@ internal class RemoteSubtitlePipeline(
     videoWidth = width
     videoHeight = height
     val ctx = smartCacheContext()
-    smartPhone.observe(null,chat.messages,now,cacheLookup={ smartCache.lookup(ctx,it) })
+    smartPhone.observe(null,stableRows(frame,chat.panel.takeIf { zoom==null },chat.messages),now,
+      cacheLookup={ smartCache.lookup(ctx,it) })
     val sources = smartPhone.visible().map { it.source }
     if (sources != lastChatSources) {
       lastChatSources = sources
@@ -543,6 +571,11 @@ internal class RemoteSubtitlePipeline(
     val lines = mutableListOf<OcrLine>()
     screenText(result,recognition.width,recognition.height,null,chat=lines)
     val chat = ScreenChat.separate(frame,lines,hint,null)
+      ?: manual.recover(frame,lines,result.textBlocks.flatMap { it.lines }.any { line ->
+        val b=line.boundingBox ?: return@any false
+        RemoteDialogue.phoneHint(line.text,FrameRect(b.left.toDouble()/recognition.width,
+          b.top.toDouble()/recognition.height,b.width().toDouble()/recognition.width,b.height().toDouble()/recognition.height))
+      })
     session.event("PHONE_SEARCH",lines.size,chat?.messages?.size ?: 0)
     if (chat == null) return
     val now = SystemClock.elapsedRealtime()
@@ -553,7 +586,7 @@ internal class RemoteSubtitlePipeline(
     videoWidth = frame.width
     videoHeight = frame.height
     val ctx = smartCacheContext()
-    smartPhone.observe(null,chat.messages,now,cacheLookup={ smartCache.lookup(ctx,it) })
+    smartPhone.observe(null,stableRows(frame,chat.panel,chat.messages),now,cacheLookup={ smartCache.lookup(ctx,it) })
     val sources = smartPhone.visible().map { it.source }
     rememberDetections(sources,started)
     update { it.copy(ocr = "Telefon modu · ${sources.size} blok",english = sources.joinToString(" · ").take(420),turkish = "") }
@@ -579,13 +612,18 @@ internal class RemoteSubtitlePipeline(
         fallbackPanel = beforePanel?.takeIf { it.distance(next)<.009 &&
           kotlin.math.abs(it.w-next.w)<.014 && kotlin.math.abs(it.h-next.h)<.018 } ?: next
         val ctx=smartCacheContext()
-        smartPhone.observe(null,separated.messages,now,cacheLookup = {
+        smartPhone.observe(null,stableRows(frame,separated.panel,separated.messages),now,cacheLookup = {
           if (smartMode) smartCache.lookup(ctx,it) else cache[memoryText(it)]
         })
         session.event("SCREEN_CHAT",lines.size,separated.messages.size,separated.others.size)
+      } else if (beforePanel != null && chatRead.visible(frame)) {
+        fallbackSeen=now
+        session.event("SCREEN_HOLD")
       } else if (beforePanel != null && now-fallbackSeen >= maxOf(850L,scanInterval+100)) {
         fallbackPanel = null
         smartPhone.clear()
+        chatRead.clear()
+        reading.clear()
         session.event("SCREEN_CHAT_END")
       }
       if ((fallbackPanel == null) != (beforePanel == null)) {
@@ -600,9 +638,10 @@ internal class RemoteSubtitlePipeline(
         inPanel || rejectPlate(line.text,line.rect,frame)
       }
       val rejected = if (diagnostic != null) JSONArray() else null
-      val detected = SmartOcr.group(remaining,rejected?.let { rows ->
+      val groupedRows = SmartOcr.group(remaining,rejected?.let { rows ->
         { line,reason -> rows.put(ScreenOcrDiagnostics.text(line.text,line.rect).put("state",reason)); Unit }
       })
+      val detected = screenRead.screen(groupedRows)
       diagnostic?.put("rejected",rejected)
       session.event("SCREEN_OCR",lines.size,detected.size,remaining.size)
       val luminance = OverlayLuma(frame.nv21, frame.width, frame.height)
@@ -649,6 +688,13 @@ internal class RemoteSubtitlePipeline(
       // Only a normal crop can arm a recovery scan. A failed search always
       // returns to subtitle reading even if the same weak shape persists.
       if (reading == null && gtaDetector.proposal != null) checkHandset = true
+      // Some standing views never produce even an outline. Search outside
+      // the subtitle crop only in idle slots, never while dialogue is live.
+      if (reading == null && caption==null && now>=nextSearch &&
+          !tracker.recentlyRead(now) && !smartTracker.recentlyRead(now)) {
+        checkHandset=true
+        nextSearch=now+1500L
+      }
       // A weak outline or repeated controller prompt should not consume
       // the next available OCR slot during active speech.
       if (reading != null && reading.reliable) checkHandset = false
@@ -763,6 +809,10 @@ internal class RemoteSubtitlePipeline(
   }
 
   private fun readLine(line: Text.Line, rect: FrameRect, crop: FrameRect, width: Int, height: Int): RemoteDialogue.Line? {
+    if (LiveReading.navigation(line.text,RemoteDialogue.project(rect,crop))) {
+      session.event("HUD_DISTANCE")
+      return null
+    }
     val original = RemoteDialogue.Line(line.text,rect,line.confidence)
     val result = RemoteDialogue.withoutPrompt(original,crop) {
       line.elements.mapNotNull { element ->
@@ -809,7 +859,9 @@ internal class RemoteSubtitlePipeline(
     }
     val included = RemoteDialogue.select(lines)
     if (included.isEmpty()) return null
-    val source = cleanOcr(included.joinToString("\n") { it.text }).take(420)
+    val raw = cleanOcr(included.joinToString("\n") { it.text }).take(420)
+    val source = captionRead.caption(frame,included.map { it.box }.reduce(FrameRect::union),raw,now,options.ttlMs)
+    if (source!=raw) session.event("CUE_HOLD",raw.length,source.length)
     val reliable = RemoteDialogue.accept(included,height)
     return SubtitleRead(if (smartMode && glossary.split(source).none { it.protected }) dialogue.read(source, now) else source, reliable)
   }
@@ -993,18 +1045,18 @@ internal class RemoteSubtitlePipeline(
       tr?.let { OverlayBox(item.first,it,item.second,0) }
     }
     val pure=normal.isEmpty()
-    val rows=if (pure) reading.place(panel,visible.map {
+    val rows=reading.place(panel,visible.map {
       OverlayBox(it.id+1000000L,it.translated.orEmpty(),it.rect,0,it.bubble)
-    },now) else visible.mapNotNull { item ->
-      item.translated?.let { OverlayBox(item.id+1000000L,it,item.rect,0) }
-    }
+    },now)
     val inputs=(rows+normal).sortedBy { it.id }
-    val changed=inputs!=lastLayoutInputs || (!pure && lastScreenChatPanel!=panel) ||
+    val changed=inputs!=lastLayoutInputs ||
       (inputs.isEmpty() && previousOverlay.isNotEmpty())
     if (changed) {
       lastLayoutInputs=inputs
-      lastScreenChatPanel=panel
-      val chat = if (pure) rows.map(ScreenChat::readable) else ScreenChat.mixed(panel,rows)
+      val chat = if (pure) rows.map(ScreenChat::readable) else {
+        val column = rows.firstOrNull()?.rect?.let { FrameRect(it.x,0.0,it.w,1.0) } ?: panel
+        ScreenChat.mixed(column,rows)
+      }
       lastLayout=chat + TvOverlayLayout.arrange(normal,retainUnplaced=true).map { placed ->
         if (placed.rect.overlap(panel)>.05) normal.first { it.id==placed.id } else placed
       }
@@ -1314,8 +1366,12 @@ internal class RemoteSubtitlePipeline(
     manual.clear()
     delivery.clear()
     reading.clear()
+    chatRead.clear()
+    captionRead.clear()
+    screenRead.clear()
+    nextSearch = 0L
+    cropEvidence = false
     fallbackPanel = null
-    lastScreenChatPanel = null
     fallbackSeen = 0L
     observations.clear()
     visibleTickets.clear()

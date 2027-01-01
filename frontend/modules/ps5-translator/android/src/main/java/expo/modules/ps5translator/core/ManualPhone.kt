@@ -15,6 +15,19 @@ internal class ManualPhone {
     return ++misses >= 2
   }
 
+  // A controller legend alone is common in menus. Require a separate
+  // text column with message-like rows before attempting borderless entry.
+  fun recover(frame: OcrFrame, lines: List<OcrLine>, legend: Boolean): ScreenChat.Result? {
+    if (!legend) return null
+    val result=read(frame,lines,null,null) ?: return null
+    val messages=result.messages
+    if (messages.size<2 || messages.none { m ->
+        m.text.count(Char::isLetter)>=9 && m.text.contains(' ') && m.text.any(Char::isLowerCase)
+      }) return null
+    if (messages.maxOf { it.rect.cy }-messages.minOf { it.rect.cy }<.065) return null
+    return result
+  }
+
   fun read(frame: OcrFrame, lines: List<OcrLine>, hint: FrameRect?, old: FrameRect?): ScreenChat.Result? {
     val rows = lines.filter {
       val r = it.rect
