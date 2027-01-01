@@ -28,6 +28,7 @@ const SOURCE = [
 ];
 const ENGINES: { id: TranslationEngine; label: string; detail: string }[] = [
   { id: "offline", label: "Cihaz üzerinde · ML Kit", detail: "İndirilen dil paketleriyle çevrimdışı çeviri." },
+  { id: "package", label: "Hazır Paket", detail: "GTA · 458.915 İngilizce–Türkçe metin. Eksikler için isteğe bağlı Google Cloud desteği." },
   { id: "google_cloud", label: "Google Cloud Translation", detail: "Kendi anahtarınızla Basic v2" },
   { id: "ai", label: "Yapay zekâ API çevirisi", detail: "API yapılandırılmadı" },
 ];
@@ -106,6 +107,11 @@ export default function SettingsScreen() {
             </View>
           </Pressable>
         ))}
+        {s.engine === "package" && (
+          <ToggleRow testID="package-google" label="Eksikleri Google ile çevir"
+            hint="Yalnızca arşivde bulunmayan metinler Google Cloud’a gönderilir. Güvenilir sonuçlar cihazda saklanır. API anahtarı gerekir ve kullanım ücretli olabilir."
+            value={s.packageGoogle} onChange={(packageGoogle) => update({ packageGoogle })} />
+        )}
       </Card>
       <SectionTitle title="Google Cloud ayarları" />
       <CloudTranslationCard />

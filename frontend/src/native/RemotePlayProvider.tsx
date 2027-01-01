@@ -33,12 +33,12 @@ export function RemotePlayProvider({ children }: { children: ReactNode }) {
   const latest = useRef(settings);
   latest.current = settings;
   const hasSavedConsoles = settings.consoles.some(console => console.registered);
-  const { mode, translationSystem, sourceLang, targetLang, engine, ocrRegion, exclusions, ocrIntervalMs, clearDelayMs, minimumVisibleMs,
+  const { mode, translationSystem, sourceLang, targetLang, engine, packageGoogle, ocrRegion, exclusions, ocrIntervalMs, clearDelayMs, minimumVisibleMs,
     sensitivity, confirmations, glossary, gameId, generalArchive, shareEngines, dailyCharacters, monthlyCharacters } = settings;
   const settingsJson = useMemo(() => JSON.stringify({
-    mode, translationSystem, sourceLang, targetLang, engine, region: ocrRegion, exclusions, intervalMs: ocrIntervalMs, ttlMs: clearDelayMs,
+    mode, translationSystem, sourceLang, targetLang, engine, packageGoogle, region: ocrRegion, exclusions, intervalMs: ocrIntervalMs, ttlMs: clearDelayMs,
     minimumMs: minimumVisibleMs, sensitivity, confirmations, glossary, gameId, generalArchive, shareEngines, dailyCharacters, monthlyCharacters,
-  }), [mode, translationSystem, sourceLang, targetLang, engine, ocrRegion, exclusions, ocrIntervalMs, clearDelayMs, minimumVisibleMs, sensitivity, confirmations, glossary, gameId, generalArchive, shareEngines, dailyCharacters, monthlyCharacters]);
+  }), [mode, translationSystem, sourceLang, targetLang, engine, packageGoogle, ocrRegion, exclusions, ocrIntervalMs, clearDelayMs, minimumVisibleMs, sensitivity, confirmations, glossary, gameId, generalArchive, shareEngines, dailyCharacters, monthlyCharacters]);
   const active = status?.active;
 
   useEffect(() => {

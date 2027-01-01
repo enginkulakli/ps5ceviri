@@ -7,6 +7,14 @@ internal object GtaMatch {
     .replace('l', 'i').replace("rn", "m").trimEnd('.', ',', '!', '?')
 
   // Mirrors the offline generator in tools/gta/aliases.py. Never strip '?' or decimal separators.
+  private val separators = Regex("""[.,](?![0-9])|(?<=[A-Za-z])[.,](?=[0-9])""")
+  // Input is already cleanOcr. Never use this key as the text sent for translation.
+  fun packageKey(cleanSource: String): String {
+    val s = cleanSource.lowercase()
+    if ('.' !in s && ',' !in s) return s
+    return clean(separators.replace(s, " "))
+  }
+
   private val commas = Regex("(?<=[a-z]),(?= )")
   private val suffix = Regex("""\b(?:(you|they)'(re)|(i|you|we|they|should|would|could)'(ve)|(do|does|did|is|are|was|were|have|has|had|should|would|could)n'(t))\b""")
   fun aliasKey(cleanSource: String): String {

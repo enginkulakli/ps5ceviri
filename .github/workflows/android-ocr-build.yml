@@ -148,7 +148,7 @@ jobs:
           wait "$auto"
           wait "$live"
           (cd companion-tv && node --test tests/*.test.cjs && node tests/render-chat.cjs)
-      - name: Verify ARM64 APK and upgrade signature against build 33
+      - name: Verify ARM64 APK and upgrade signature against build 34
         if: github.ref == 'refs/heads/feature/v4.2.1-smart-bubbles' || github.ref == 'refs/heads/feature/gta-auto-phone'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -156,8 +156,8 @@ jobs:
           set -euo pipefail
           baseline="$RUNNER_TEMP/baseline"
           mkdir -p "$baseline"
-          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/18010172967/zip" > "$baseline.zip"
-          echo "71b1b5153e88b3d9ccab848a2fb29868a00b843db6dc4f2f390d6acc069bf474  $baseline.zip" | sha256sum -c -
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/18396684303/zip" > "$baseline.zip"
+          echo "47761a1559c2afb1247b55450795ea4af8fe72c8670be0bdeba7bf4083226f7f  $baseline.zip" | sha256sum -c -
           unzip -q "$baseline.zip" -d "$baseline"
           old=$(find "$baseline" -type f -name '*.apk' -print -quit)
           apk=frontend/android/app/build/outputs/apk/release/app-release.apk
@@ -168,7 +168,7 @@ jobs:
             "$tools/apksigner" verify --verbose "$file"
             "$tools/aapt" dump badging "$file" > "$file.badging"
           done
-          echo "334ff66c0108084680185a7044e45cfcfea1c54b486399556d90830eee4bde6a  $old" | sha256sum -c -
+          echo "886493fbac244a1ce6878eec94b6f05b2d75bcbb5932aeb08af65519a676f785  $old" | sha256sum -c -
           java --class-path "$tools/lib/apksigner.jar" tests/native/VerifyUpgradeSigners.java "$old" "$apk"
           python3 - "$old" "$apk" <<'PYVERIFY'
           import hashlib, pathlib, re, sys, zipfile
@@ -177,8 +177,8 @@ jobs:
               return dict(re.findall(r"(\w+)='([^']*)'", line))
           old, new = sys.argv[1:]
           a, b = metadata(old), metadata(new)
-          assert (a["versionName"], a["versionCode"]) == ("4.3.0", "33"), a
-          assert (b["versionName"], b["versionCode"]) == ("4.3.0", "34"), b
+          assert (a["versionName"], a["versionCode"]) == ("4.3.0", "34"), a
+          assert (b["versionName"], b["versionCode"]) == ("4.3.0", "35"), b
           assert a["name"] == b["name"] == "com.emergent.psaltyazicevirmen.g218pl", "Package changed"
           with zipfile.ZipFile(new) as apk:
               assert {p.split("/")[1] for p in apk.namelist() if p.startswith("lib/") and p.endswith(".so")} == {"arm64-v8a"}

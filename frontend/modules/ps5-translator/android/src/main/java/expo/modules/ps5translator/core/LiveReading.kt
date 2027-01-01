@@ -106,7 +106,7 @@ internal class LiveReading {
 
     private fun key(raw: String): String {
       val s=joinedQuestion.replace(raw,"?").lowercase()
-      if (s.any(Char::isDigit)) return s
+      if (s.any(Char::isDigit)) return GtaMatch.packageKey(cleanOcr(s))
       return separators.replace(possessive.replace(leadingI.replace(doubled.replace(s,"m"),"i"),""),"")
     }
 
@@ -114,6 +114,10 @@ internal class LiveReading {
     // for numbers, polarity, names, directional words or short commands.
     fun equivalent(a: String, b: String): Boolean {
       if (a==b) return true
+      if ('.' in a || ',' in a || '.' in b || ',' in b) {
+        val first=GtaMatch.packageKey(cleanOcr(a))
+        if (first.isNotEmpty() && first==GtaMatch.packageKey(cleanOcr(b))) return true
+      }
       if (minOf(a.length,b.length)<15 || abs(a.length-b.length)>10) return false
       if ((a.any(Char::isDigit) || b.any(Char::isDigit)) && !joinedQuestion.containsMatchIn(a) &&
           !joinedQuestion.containsMatchIn(b)) return false

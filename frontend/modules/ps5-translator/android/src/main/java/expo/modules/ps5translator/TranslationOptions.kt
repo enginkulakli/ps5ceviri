@@ -23,11 +23,18 @@ internal data class TranslationOptions(
   val system: TranslationSystem = TranslationSystem.CLASSIC,
   val sourceLang: String = "en",
   val targetLang: String = "tr",
+  val packageMode: Boolean = false,
+  val packageGoogle: Boolean = false,
 ) {
+  // A package is a source policy. Keep the existing Google adapter and billing path intact.
+  val engineKey get() = if (packageMode) "package" else engine.key
+  val cloudEnabled get() = engine == EngineId.GOOGLE_CLOUD && (!packageMode || packageGoogle)
+
   companion object {
     fun parse(json: String): TranslationOptions {
       require(json.length <= 32000) { "Çeviri ayarları çok uzun." }
       val doc = JSONObject(json)
+      val packageMode = doc.optString("engine") == "package"
       val area = doc.optJSONObject("region")?.rect() ?: FrameRect(0.0, .72, 1.0, .28)
       val exclusions = doc.optJSONArray("exclusions")
       val glossary = doc.optJSONArray("glossary")
@@ -44,7 +51,7 @@ internal data class TranslationOptions(
           "phone" -> TranslationMode.PHONE
           else -> TranslationMode.SUBTITLE
         },
-        EngineId.entries.find { it.key == doc.optString("engine") } ?: EngineId.OFFLINE,
+        if (packageMode) EngineId.GOOGLE_CLOUD else EngineId.entries.find { it.key == doc.optString("engine") } ?: EngineId.OFFLINE,
         SubtitleRegion(area.x, area.y, area.w, area.h),
         (0 until minOf(exclusions?.length() ?: 0, 8)).mapNotNull { exclusions?.optJSONObject(it)?.rect() },
         doc.optLong("intervalMs", 300).coerceIn(50, 2000),
@@ -65,6 +72,8 @@ internal data class TranslationOptions(
         system,
         sourceLang,
         targetLang,
+        packageMode,
+        packageMode && doc.optBoolean("packageGoogle", false),
       )
     }
 

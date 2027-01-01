@@ -82,7 +82,7 @@ public final class GtaStoreCheck {
     Object manual=parse.invoke(parser,"{\"mode\":\"phone\"}");
     require(manual.getClass().getMethod("getMode").invoke(manual)==phone);
     require(resolve.invoke(null,g,phone)==phone);
-    System.out.println("34 installed: manual phone selection without any detector hit");
+    System.out.println("35 installed: manual phone selection without any detector hit");
     long t=0;
     for(int i=0;i<100;i++){
       Object before=(i%2==0?sub:full), after=(i%2==0?full:sub);
@@ -113,8 +113,8 @@ public final class GtaStoreCheck {
       }
       require(resolve.invoke(null,g,selected)==selected);
     }
-    System.out.println("34 installed: still opening, stationary hold with missing slot, close and return in both modes");
-    System.out.println("34 installed resolver: 100 open/close cycles, both main modes, selection changed during chat");
+    System.out.println("35 installed: still opening, stationary hold with missing slot, close and return in both modes");
+    System.out.println("35 installed resolver: 100 open/close cycles, both main modes, selection changed during chat");
   }
   public static void main(String[] args) throws Exception {
     File base=new File(args[0],"seed.sqlite"), extra=new File(args[0],"learned.sqlite");
@@ -126,7 +126,7 @@ public final class GtaStoreCheck {
         while((n=in.read(buf))!=-1) out.write(buf,0,n);
       }
     }
-    boolean baseline="33".equals(args[2]);
+    boolean baseline="34".equals(args[2]);
     try(ZipFile apk=new ZipFile(args[1])) {
       for (String name : new String[]{"gta28.bin","gta28.bits"}) {
         try(InputStream raw=apk.getInputStream(apk.getEntry("assets/"+name));
@@ -148,7 +148,17 @@ public final class GtaStoreCheck {
     bench(compare,cls.getMethod("find",String.class),args[2]);
     ((Closeable)compare).close();
     if (baseline) { System.exit(0); return; }
-    System.out.println("GTA 33 learned row reopened by installed 34");
+    System.out.println("GTA 34 learned row reopened by installed 35");
+    Class<?> options=Class.forName(PKG+"TranslationOptions");
+    Object companion=options.getField("Companion").get(null);
+    Method parse=companion.getClass().getMethod("parse",String.class);
+    for (boolean google:new boolean[]{false,true}) {
+      for (String mode:new String[]{"phone","subtitle","fullscreen"}) {
+        Object config=parse.invoke(companion,"{\"engine\":\"package\",\"mode\":\""+mode+"\",\"packageGoogle\":"+google+"}");
+        require("package".equals(options.getMethod("getEngineKey").invoke(config)));
+        require(Boolean.valueOf(google).equals(options.getMethod("getCloudEnabled").invoke(config)));
+      }
+    }
     checkReturnMode();
     session=stats.getConstructor().newInstance();
     Object store=ctor.newInstance(base,extra);
@@ -161,8 +171,24 @@ public final class GtaStoreCheck {
       require(find.invoke(store,ambiguous)==null);
     }
     require("Anladın mı?".equals(find.invoke(store,"You got it?")));
+    String[] shown={
+      "Oh really? Who told you that? Mami, come on. Dumb muscle.",
+      "You'll get an advance as soon as the job's done, Ten percent completion fee.",
+      "Obviously I can't give it all at once.",
+      "Fifteen percent? When we got the most dangerous jobs on the crew?",
+      "Your cut, for the both of you, maybe I'll give you fifteen percent.",
+      "Valentina's got to work her magic, but that ain't quick.",
+      "That's gonna feel heavy when it lands in your pockets.",
+      "Fifteen percent of five to eight point five million"
+    };
+    for (String en:shown) {
+      String first=(String)find.invoke(store,en);
+      require(first!=null && first.equals(find.invoke(store,en.replace(",","").replace('.',','))));
+    }
+    require(find.invoke(store,shown[1]).equals("İş biter bitmez avansını alacaksın. Yüzde on tamamlama ücreti."));
+    System.out.println("35: all eight screenshot lines and their punctuation variants resolved locally");
     JSONObject start=new JSONObject((String)counts.invoke(store));
-    require(start.getInt("base")==115891 && start.getInt("added")==0);
+    require(start.getInt("base")==458915 && start.getInt("added")==0);
     String known="Signal is beeping near this fishing spot.", novel="The crimson lighthouse test 82749 is ready.";
     require(translate(store,session,known).startsWith("Balık") && requests==0);
     String tr=translate(store,session,novel);
@@ -170,18 +196,23 @@ public final class GtaStoreCheck {
     cls.getMethod("save",String.class,String.class,stats).invoke(store,"  "+novel,tr,session);
     ((Closeable)store).close();
     store=ctor.newInstance(base,extra);
-    require(translate(store,session,novel).equals(tr) && requests==1);
+    String variant="The crimson lighthouse test, 82749 is ready,";
+    require(translate(store,session,variant).equals(tr) && requests==1);
+    require(tr.equals(find.invoke(store,novel)));
+    cls.getMethod("save",String.class,String.class,stats).invoke(store,variant,"Değişmemeli",session);
+    require(tr.equals(find.invoke(store,variant)));
+    require(find.invoke(store,variant.replace("82749","82750"))==null);
     JSONObject end=new JSONObject((String)counts.invoke(store));
     JSONObject live=new JSONObject((String)stats.getMethod("snapshot").invoke(session));
-    require(end.getInt("added")==1 && end.getInt("total")==115892);
+    require(end.getInt("added")==1 && end.getInt("total")==458916);
     require(live.getInt("hits")==2 && live.getInt("online")==1 && live.getInt("added")==1);
     require(live.getInt("baseHits")==1 && live.getInt("learnedHits")==1 && live.getInt("http")==1);
     String initial=(String)stats.getMethod("diagnostic").invoke(session);
-    require(initial.contains("4.3.0 (34)") && initial.contains(",HTTP_SEND,1,") && initial.contains(",ONLINE_OK,1,"));
+    require(initial.contains("4.3.0 (35)") && initial.contains(",HTTP_SEND,1,") && initial.contains(",ONLINE_OK,1,"));
     stats.getMethod("configure",Boolean.TYPE).invoke(session,false);
     stats.getMethod("configure",Boolean.TYPE).invoke(session,true);
     require(((String)stats.getMethod("diagnostic").invoke(session)).contains(",HTTP_SEND,1,"));
-    System.out.println("34 trace retained real HTTP_SEND and ONLINE_OK through stop/start");
+    System.out.println("35 trace retained real HTTP_SEND and ONLINE_OK through stop/start");
     for(int i=0;i<1610;i++)stats.getMethod("record",String.class,Integer.TYPE,Integer.TYPE,Integer.TYPE,Integer.TYPE)
         .invoke(session,"SQL_absent",i,0,0,0);
     stats.getMethod("configure",Boolean.TYPE).invoke(session,false);

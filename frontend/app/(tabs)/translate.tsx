@@ -20,7 +20,7 @@ import { makeStyles, useTheme } from "@/src/theme";
 export default function TranslateScreen() {
   const styles = useStyles();
   const { settings, ready, update } = useSettings();
-  const [version, setVersion] = useState("v4.3.0 (34)");
+  const [version, setVersion] = useState("v4.3.0 (35)");
   useEffect(() => {
     if (!hasNative("getInstalledVersionLabel")) return;
     let mounted = true;
@@ -184,18 +184,18 @@ export default function TranslateScreen() {
                   setOcrError("Önce ekran üstü gösterim iznini verin.");
                   return;
                 }
-                const { engine, glossary, dailyCharacters, monthlyCharacters, translationSystem } = settings;
-                if (engine === "google_cloud") {
+                const { engine, packageGoogle, glossary, dailyCharacters, monthlyCharacters, translationSystem } = settings;
+                if (engine === "google_cloud" || (engine === "package" && packageGoogle)) {
                   const confirmed = await new Promise<boolean>(resolve => Alert.alert(
                     "Google Cloud ile ekran çevirisi",
-                    "Ekranda okunan metinler Google Cloud’a gönderilir ve API kullanımı ücretli olabilir.",
+                    engine === "package" ? "Arşivde bulunmayan metinler Google Cloud’a gönderilir ve API kullanımı ücretli olabilir." : "Ekranda okunan metinler Google Cloud’a gönderilir ve API kullanımı ücretli olabilir.",
                     [{ text: "İptal", onPress: () => resolve(false) }, { text: "Başlat", onPress: () => resolve(true) }],
                     { cancelable: false },
                   ));
                   if (!confirmed) return;
                 }
                 await nativeCapture?.startBackgroundTranslation(JSON.stringify({
-                  engine, glossary, dailyCharacters, monthlyCharacters, translationSystem,
+                  engine, packageGoogle, glossary, dailyCharacters, monthlyCharacters, translationSystem,
                 }));
                 await nativeCapture?.startScreenCapture();
                 setOcrError("");

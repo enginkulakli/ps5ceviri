@@ -1,6 +1,10 @@
 package expo.modules.ps5translator
 
 import android.content.Context
+import com.google.android.gms.tasks.Task
+import com.google.android.gms.tasks.Tasks
+import expo.modules.ps5translator.core.TranslationAttempt
+import expo.modules.ps5translator.core.SmartTextMatcher
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -72,11 +76,12 @@ internal object BackgroundTranslator {
       lastFrame = null
       lastOcr = emptyList()
       provider?.close()
-      val selected = options.engine.provider(context, options.cloudLimits)
+      val selected = if (options.packageMode) ScreenPackage(context,options)
+        else options.engine.provider(context,options.cloudLimits)
       provider = selected
       glossary = GameGlossary(options.glossary)
-      cloud = options.engine == EngineId.GOOGLE_CLOUD
-      smartContext = TranslationCacheContext(engine = options.engine.key, gameId = "screen")
+      cloud = options.cloudEnabled
+      smartContext = TranslationCacheContext(engine = options.engineKey, gameId = "screen")
       cache.clear()
       smartCache.clear()
       smartTracker.clear()
@@ -95,11 +100,12 @@ internal object BackgroundTranslator {
   // Only a fresh OCR pass can place a completed result on screen.
   private fun request(context: Context, source: String, epoch: Long) {
     val now = android.os.SystemClock.elapsedRealtime()
-    if (pending.size >= 3 || retries.blocked(source, now) || !pending.add(source)) return
+    val key = if (provider is ScreenPackage) SmartTextMatcher.canonicalKey(source) else source
+    if (pending.size >= 3 || retries.blocked(source, now) || !pending.add(key)) return
     val selected = checkNotNull(provider)
     selected.translate(TranslationRequest(source, glossary)).addOnCompleteListener(executor) { task ->
       if (selected !== provider || !enabled) return@addOnCompleteListener
-      pending.remove(source)
+      pending.remove(key)
       if (epoch != systemEpoch.get()) return@addOnCompleteListener
       val text = if (task.isSuccessful) task.result.trim() else ""
       if (TranslationQuality.usable(source, text, glossary)) {
@@ -312,4 +318,31 @@ internal object BackgroundTranslator {
         .onFailure { status = "overlay_error: ${it.message}" }
     }
   }
+}
+
+/** MediaProjection has no RemoteSubtitlePipeline, so resolve the same package on the archive worker. */
+private class ScreenPackage(context: Context, options: TranslationOptions) : TranslationProvider {
+  private val worker = TranslationArchive.get(context).lookups
+  private val archive = GtaArchive.get(context.applicationContext,worker)
+  private val fallback = if (options.cloudEnabled) options.engine.provider(context,options.cloudLimits) else null
+  private val session = GtaSession()
+  @Volatile private var closed = false
+  override val available = true
+  override fun prepare(): Task<Void> = Tasks.forResult(null)
+  override fun translate(request: TranslationRequest): Task<String> =
+    Tasks.call(worker) {
+      archive.requirePackage()
+      archive.lookup(request.text)
+    }.onSuccessTask(worker) { result ->
+      val hit = result.text
+      if (hit != null) Tasks.forResult(hit)
+      else if (closed || fallback == null || !fallback.available) Tasks.forException<String>(IllegalStateException("Pakette bulunamadı"))
+      else {
+        val attempt = TranslationAttempt()
+        fallback.translate(request.copy(attempt=attempt)).addOnSuccessListener(worker) { tr ->
+          if (attempt.sent) runCatching { archive.save(request.text,tr,session,0) }.onFailure { session.failed() }
+        }
+      }
+    }
+  override fun close() { closed = true; fallback?.close() }
 }

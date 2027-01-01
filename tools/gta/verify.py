@@ -10,7 +10,7 @@ if len(sys.argv)>1:
         extra=gzip.decompress(z.read('assets/gta28.bin'))
         mask=z.read('assets/gta28.bits')
         assert hashlib.sha256(extra).hexdigest()==hashes[0]
-        assert len(mask)==393216 and hashlib.sha256(mask).hexdigest()==hashes[1]
+        assert len(mask)==524288 and hashlib.sha256(mask).hexdigest()==hashes[1]
         print('compressed asset bytes',sum(z.getinfo('assets/'+name).compress_size for name in parts))
 else:
     data=b''.join((root/name).read_bytes() for name in parts)
@@ -27,4 +27,12 @@ with tempfile.TemporaryDirectory() as directory:
     for col in ('en','visual'):
         assert 'INDEX' in db.execute(f'explain query plan select tr from lines where {col}=?',('x',)).fetchone()[-1]
     db.close()
+    if len(sys.argv)>1:
+        p=Path(directory)/'index.db'
+        p.write_bytes(extra)
+        with sqlite3.connect(p.as_uri()+'?mode=ro',uri=True) as index:
+            assert index.execute('pragma integrity_check').fetchone()==('ok',)
+            assert index.execute("select count(*),count(distinct en),sum(trim(tr)='') from pack").fetchone()==(458915,458915,0)
+            assert 'PRIMARY KEY' in index.execute('explain query plan select en,tr from pack where k=?',('key',)).fetchone()[-1]
+            print('Verified 458915 indexed bilingual sources')
 print('GTA archive verified')

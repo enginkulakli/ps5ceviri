@@ -30,6 +30,7 @@ internal class GtaArchive private constructor(private val app: Context) {
   private val digest = "c22f277c431a18eb349c5c31583d4f2a1ab8ca9d21cc230f474ef83ed4f0bef2"
   private lateinit var store: GtaStore
   fun counts() = store.counts()
+  fun requirePackage() = check(store.hasPackage) { "Hazır paket açılamadı" }
   fun lookup(raw: String) = store.lookup(raw)
   fun save(raw: String, tr: String, session: GtaSession, ticket: Int) = store.save(raw, tr, session, ticket)
 
@@ -40,7 +41,7 @@ internal class GtaArchive private constructor(private val app: Context) {
       val out = File(dir,name)
       val marker = File(dir,"$name.sha")
       if (out.exists() && marker.exists() && marker.readText() == hashes[n] &&
-        (n != 1 || out.length() == 393216L)) continue
+        (n != 1 || out.length() == 524288L)) continue
       val tmp = File(dir,"$name.part")
       val stream = if (n == 0) GZIPInputStream(app.assets.open("gta28.bin"),65536)
                    else app.assets.open("gta28.bits")
@@ -127,7 +128,7 @@ internal class GtaSession {
   }
   fun diagnostic(): String {
     val copy = synchronized(this) { trace.toList() }
-    return "PS5 4.3.0 (34) "+snapshot()+"\nms,opening,event,a,b,c,d\n"+copy.joinToString("\n")
+    return "PS5 4.3.0 (35) "+snapshot()+"\nms,opening,event,a,b,c,d\n"+copy.joinToString("\n")
   }
   fun hit() { hits.incrementAndGet() }
   fun learnedHit() { learned.incrementAndGet() }
@@ -157,7 +158,7 @@ internal class GtaStore @JvmOverloads constructor(base: File, extra: File, index
   private val side = File(base.parentFile, "gta28.sqlite").takeIf { indexed && it.exists() }?.let {
     SQLiteDatabase.openDatabase(it.path, null, SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS)
   }
-  private val filter = File(base.parentFile,"gta28.bits").takeIf { side != null && it.length()==393216L }?.readBytes()
+  private val filter = File(base.parentFile,"gta28.bits").takeIf { side != null && it.length()==524288L }?.readBytes()
   private fun possible(key: String, block: Int): Boolean {
     val bits = filter ?: return true
     if (key.any { it.code > 127 }) return true
@@ -169,12 +170,22 @@ internal class GtaStore @JvmOverloads constructor(base: File, extra: File, index
   private val learned = SQLiteDatabase.openOrCreateDatabase(extra, null)
   private val insert: android.database.sqlite.SQLiteStatement
   private val initial: Long
-  private var hasLearned: Boolean
+  private val learnedKeys = HashMap<String,String>()
+  val hasPackage: Boolean
+  private fun remember(en: String, tr: String) {
+    val key = GtaMatch.packageKey(cleanOcr(en))
+    val existing = learnedKeys[key]
+    learnedKeys[key] = if (existing == null || existing == tr) tr else ""
+  }
   init {
     learned.execSQL("CREATE TABLE IF NOT EXISTS learned(en TEXT NOT NULL UNIQUE, tr TEXT NOT NULL)")
-    hasLearned = learned.compileStatement("SELECT EXISTS(SELECT 1 FROM learned)").use { it.simpleQueryForLong()!=0L }
+    learned.rawQuery("SELECT en,tr FROM learned", emptyArray()).use {
+      while (it.moveToNext()) remember(it.getString(0),it.getString(1))
+    }
     insert = learned.compileStatement("INSERT OR IGNORE INTO learned(en,tr) VALUES(?,?)")
-    initial = db.compileStatement("SELECT COUNT(*) FROM lines").use { it.simpleQueryForLong() }
+    val size = side?.compileStatement("SELECT COUNT(*) FROM pack")?.use { it.simpleQueryForLong() }
+    hasPackage = size == 458915L
+    initial = if (hasPackage) requireNotNull(size) else db.compileStatement("SELECT COUNT(*) FROM lines").use { it.simpleQueryForLong() }
   }
   fun counts(): String {
     val n = learned.compileStatement("SELECT COUNT(*) FROM learned").use { it.simpleQueryForLong() }
@@ -204,6 +215,25 @@ internal class GtaStore @JvmOverloads constructor(base: File, extra: File, index
     }
   }
 
+  // Primary key (k,en). Prefer exact spelling, reject conflicting punctuation variants.
+  private fun packed(key: String, source: String, clean: String, allowVariant: Boolean): GtaResult? {
+    if (!hasPackage || key.isEmpty() || !possible(key,3)) return null
+    var variant: String? = null
+    var conflict = false
+    checkNotNull(side).rawQuery("SELECT en,tr FROM pack WHERE k=?", arrayOf(key)).use {
+      while (it.moveToNext()) {
+        val en = it.getString(0)
+        val tr = it.getString(1)
+        if (en == source || en == clean) return if (TranslationQuality.usable(clean,tr)) GtaResult(tr,"package") else null
+        if (variant != null && variant != tr) conflict = true
+        variant = tr
+      }
+    }
+    if (!allowVariant) return null
+    if (conflict) return GtaResult(null,"conflict")
+    return variant?.takeIf { TranslationQuality.usable(clean,it) }?.let { GtaResult(it,"punctuation") }
+  }
+
   fun lookup(raw: String): GtaResult {
     val source = GtaMatch.clean(raw)
     if (source.isEmpty()) return GtaResult(null,"empty")
@@ -213,11 +243,18 @@ internal class GtaStore @JvmOverloads constructor(base: File, extra: File, index
       !source.contains(" .") && !source.contains(" ,") && !source.contains(" ?") &&
       !source.contains(" !") && !source.contains(" :") && !source.contains(" ;") &&
       !source.contains(" %")) source else cleanOcr(raw)
-    if (hasLearned) {
-      exact(learned,"learned",source)?.takeIf { TranslationQuality.usable(source,it) }?.let { return GtaResult(it,"learned") }
-      if (clean != source) exact(learned,"learned",clean)?.takeIf { TranslationQuality.usable(clean,it) }?.let { return GtaResult(it,"learned") }
+    val key = GtaMatch.packageKey(clean)
+    val alias = alias(clean)
+    val match = packed(key,source,clean,alias?.kind != "conflict")
+    if (match?.text != null) return match
+    learnedKeys[key]?.let { stored ->
+      // A collision in older personal data may only resolve by exact spelling.
+      val tr = stored.takeIf { it.isNotEmpty() } ?: exact(learned,"learned",source)
+        ?: if (clean != source) exact(learned,"learned",clean) else null
+      if (tr != null && TranslationQuality.usable(clean,tr)) return GtaResult(tr,"learned")
     }
-    alias(clean)?.let { return it }
+    if (match != null) return match
+    if (alias != null) return alias
     val colon=clean.indexOf(": ")
     if (colon in 2..31) {
       val body=clean.substring(colon+2)
@@ -245,7 +282,7 @@ internal class GtaStore @JvmOverloads constructor(base: File, extra: File, index
     if (prior.kind == "conflict") { session.invalid(); return }
     insert.bindString(1,source)
     insert.bindString(2,tr)
-    if (insert.executeInsert() != -1L) { hasLearned = true; session.inserted(ticket) }
+    if (insert.executeInsert() != -1L) { remember(source,tr); session.inserted(ticket) }
   }
 
   override fun close() { insert.close(); side?.close(); learned.close(); db.close() }

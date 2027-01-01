@@ -1,10 +1,10 @@
-"""Offline index from the immutable v27 payload. Never calls a translation service.
+"""Offline index from the immutable v27 payload and the bilingual extension. Never calls a translation service.
 
 timing.tsv stores line id and cumulative Unicode offsets before ~sl~ boundaries,
 extracted from the original dialogue-script JSONL using context.source_row.
 No unaligned Turkish fragment or English prefix is indexed.
 """
-import gzip, hashlib, re, sqlite3, sys, tempfile, unicodedata
+import gzip, hashlib, json, re, sqlite3, sys, tempfile, unicodedata
 from collections import defaultdict
 from pathlib import Path
 
@@ -16,6 +16,27 @@ QUOTE = str.maketrans("’‘“”", "''\"\"")
 def normalize(s):
     s = unicodedata.normalize('NFKC', s).replace('\xad','').translate(QUOTE)
     return re.sub(r' +([,.!?;:%])', r'\1', ' '.join(s.split()))
+
+def package_key(s):
+    # Mirror GtaMatch.packageKey. Keep amounts, signs, questions and word boundaries.
+    s = normalize(s).lower()
+    return ' '.join(re.sub(r'[.,](?![0-9])|(?<=[A-Za-z])[.,](?=[0-9])', ' ', s).split())
+
+def add_package(db, lines):
+    compressed = b''.join(p.read_bytes() for p in sorted((ROOT/'pack').glob('*.bin')))
+    data = gzip.decompress(compressed)
+    assert hashlib.sha256(data).hexdigest() == '585170cdb44327493f7da23b4798cd3a136334f21cd064fd182fa964adf6e3c3'
+    rows = [(package_key(s),s,t) for _,s,t in lines]
+    for row in data.split(b'\n'):
+        if row:
+            s,t = json.loads(row)
+            assert s.strip() and t.strip()
+            rows.append((package_key(s),s,t))
+    assert len(rows) == len({s for _,s,_ in rows}) == 458915
+    db.execute('CREATE TABLE pack(k TEXT NOT NULL,en TEXT NOT NULL,tr TEXT NOT NULL,PRIMARY KEY(k,en)) WITHOUT ROWID')
+    db.executemany('INSERT INTO pack VALUES(?,?,?)', sorted(rows))
+    print('Package',len(rows),'sources,',len(rows)-len(lines),'additional')
+    return [k for k,_,_ in rows]
 
 def key(s):
     # In sync with GtaMatch.aliasKey. Preserve digits, signs and questions.
@@ -120,12 +141,13 @@ def build(out):
         db=sqlite3.connect(side)
         db.execute('CREATE TABLE aliases(en TEXT PRIMARY KEY,tr TEXT NOT NULL,kind TEXT NOT NULL,names TEXT NOT NULL) WITHOUT ROWID')
         db.executemany('INSERT INTO aliases VALUES(?,?,?,?)', ((k,*v,'|'.join(sorted(speakers.get(k,())))) for k,v in sorted(entries.items())))
+        package_keys = add_package(db,lines)
         db.commit()
         print('Index',db.execute('select kind,count(*) from aliases group by kind').fetchall(),'conflicts',len(ambiguous))
         assert db.execute('pragma integrity_check').fetchone()==('ok',)
         db.close()
         # Negative-only bitsets. Non-ASCII keys always fall back to SQLite.
-        bits=bytearray(3*131072)
+        bits=bytearray(4*131072)
         def mark(s, n):
             if not s.isascii(): return
             h=0
@@ -135,6 +157,7 @@ def build(out):
             mark(s,0)
             mark(' '.join(s.lower().replace('’',"'").replace('‘',"'").replace('l','i').replace('rn','m').split()).rstrip('.,!?'),2)
         for k in entries: mark(k,1)
+        for k in package_keys: mark(k,3)
         payload=side.read_bytes()
         (out/'gta28.bin').write_bytes(gzip.compress(payload,compresslevel=6,mtime=0))
         (out/'gta28.bits').write_bytes(bits)

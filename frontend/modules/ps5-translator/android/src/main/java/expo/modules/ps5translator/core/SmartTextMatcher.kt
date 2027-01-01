@@ -41,7 +41,7 @@ internal object SmartTextMatcher {
     if (cleaned.isEmpty()) return ""
     val tokens = wordPattern.findAll(cleaned).map { it.value }.toList()
     // Preserve numeric separators and signs in cache keys (1.5, 1:5 and -15 differ).
-    if ('?' in cleaned || cleaned.any(Char::isDigit)) return cleaned.trimEnd('.', '!', ',')
+    if ('?' in cleaned || cleaned.any(Char::isDigit)) return GtaMatch.packageKey(cleaned.replace('\n',' ')).trimEnd('!')
     return if (tokens.isEmpty()) cleaned else tokens.joinToString(" ")
   }
 
