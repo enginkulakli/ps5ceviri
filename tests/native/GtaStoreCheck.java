@@ -171,6 +171,7 @@ public final class GtaStoreCheck {
       require(find.invoke(store,ambiguous)==null);
     }
     require("Anladın mı?".equals(find.invoke(store,"You got it?")));
+    require("Nihayet.".equals(find.invoke(store,"'Bout time,")));
     String[] shown={
       "Oh really? Who told you that? Mami, come on. Dumb muscle.",
       "You'll get an advance as soon as the job's done, Ten percent completion fee.",

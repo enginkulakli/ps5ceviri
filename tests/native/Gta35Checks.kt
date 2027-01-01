@@ -9,6 +9,9 @@ private val variants = listOf(
 )
 
 fun main() {
+  check(GtaMatch.punctuationDistance("Try it, now.","Try it. now,")==2)
+  check(GtaMatch.punctuationDistance("Wait...","Wait,")==Int.MAX_VALUE)
+  check(GtaMatch.punctuationDistance("Wait?","Wait,")==Int.MAX_VALUE)
   val ctx=TranslationCacheContext(engine="package")
   val cache=SmartTranslationCache()
   fun key(text:String)=GtaMatch.packageKey(cleanOcr(text))

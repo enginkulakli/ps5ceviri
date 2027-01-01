@@ -10,9 +10,22 @@ internal object GtaMatch {
   private val separators = Regex("""[.,](?![0-9])|(?<=[A-Za-z])[.,](?=[0-9])""")
   // Input is already cleanOcr. Never use this key as the text sent for translation.
   fun packageKey(cleanSource: String): String {
-    val s = cleanSource.lowercase()
+    val s = cleanSource.trimEnd('.', ',').lowercase()
     if ('.' !in s && ',' !in s) return s
     return clean(separators.replace(s, " "))
+  }
+
+  // Called only inside a package-key bucket, so different decimal amounts cannot compete.
+  // Prefer the spelling that differs only by period/comma placement over a shorter fragment.
+  fun punctuationDistance(a: String, b: String): Int {
+    if (a.length != b.length) return Int.MAX_VALUE
+    var cost = 0
+    for (i in a.indices) {
+      if (a[i].equals(b[i],ignoreCase=true)) continue
+      if (a[i] !in ".," || b[i] !in ".,") return Int.MAX_VALUE
+      cost++
+    }
+    return cost
   }
 
   private val commas = Regex("(?<=[a-z]),(?= )")

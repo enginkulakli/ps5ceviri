@@ -219,16 +219,27 @@ internal class GtaStore @JvmOverloads constructor(base: File, extra: File, index
   private fun packed(key: String, source: String, clean: String, allowVariant: Boolean): GtaResult? {
     if (!hasPackage || key.isEmpty() || !possible(key,3)) return null
     var variant: String? = null
+    var nearest: String? = null
+    var distance = Int.MAX_VALUE
     var conflict = false
     checkNotNull(side).rawQuery("SELECT en,tr FROM pack WHERE k=?", arrayOf(key)).use {
       while (it.moveToNext()) {
         val en = it.getString(0)
         val tr = it.getString(1)
-        if (en == source || en == clean) return if (TranslationQuality.usable(clean,tr)) GtaResult(tr,"package") else null
+        if (!TranslationQuality.usable(en,tr)) continue
+        if (en == source || en == clean) return GtaResult(tr,"package")
+        val delta = GtaMatch.punctuationDistance(en,clean)
+        if (delta < distance) {
+          distance = delta
+          nearest = tr
+        }
         if (variant != null && variant != tr) conflict = true
         variant = tr
       }
     }
+    // A position-preserving swap can disambiguate "Wait." from "Wait..." even
+    // if a bare "Wait" would also be a possible lost question mark.
+    if (nearest != null && (allowVariant || distance > 0)) return GtaResult(nearest,"punctuation")
     if (!allowVariant) return null
     if (conflict) return GtaResult(null,"conflict")
     return variant?.takeIf { TranslationQuality.usable(clean,it) }?.let { GtaResult(it,"punctuation") }
